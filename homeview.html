@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#070d18" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black" />
@@ -11,10 +12,14 @@
     <link rel="icon" href="data:," />
     <title>屋企看板（HomeView 版）</title>
     <style>
+      /* --u is the layout unit (1vmin by default). fitBoard() in the script
+         adjusts it so the whole board always fits the visible area exactly:
+         no black side margins, and no section ever squeezed into overlap. */
+      :root { --u: 1vmin; }
       * { box-sizing: border-box; margin: 0; padding: 0; }
       html, body { height: 100%; }
       body {
-        background: #05080f;
+        background: #070d18;
         color: #f2f6fc;
         font-family: -apple-system, BlinkMacSystemFont, "PingFang TC", "PingFang HK",
           "Helvetica Neue", Arial, sans-serif;
@@ -23,21 +28,23 @@
         overflow: hidden;
       }
 
-      /* Designed for the HomeView 1088×1088 square. The board is as wide as
-         the shorter viewport side, so on the square screen it fills it edge
-         to edge; dvh keeps Safari's toolbar from covering anything. All type
-         scales in vmin so the layout holds at any square size. */
+      /* Designed for the HomeView 7" square, but the device browser's own
+         bar (close / address / clock) eats the top of the screen, so the
+         visible area is wider than it is tall. The board therefore fills
+         the whole visible viewport edge to edge — no black side margins —
+         and fitBoard() scales --u so every section fits the visible height
+         without overlapping. vh first as a fallback where dvh is unknown. */
       .board {
         position: relative;
         overflow: hidden;
-        width: min(100vw, 100dvh);
+        width: 100%;
+        height: 100vh;
         height: 100dvh;
-        margin: 0 auto;
         display: flex;
         flex-direction: column;
-        gap: 1vmin;
-        padding: 2vmin 2.4vmin
-          max(1.6vmin, env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px));
+        gap: calc(var(--u) * 0.9);
+        padding: calc(var(--u) * 1.6) calc(var(--u) * 2.4)
+          max(calc(var(--u) * 1.6), env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px));
         background:
           radial-gradient(120% 70% at 85% -10%, #16263f 0%, rgba(22,38,63,0) 55%),
           radial-gradient(100% 60% at 0% 110%, #12202e 0%, rgba(18,32,46,0) 55%),
@@ -59,40 +66,40 @@
       .top {
         display: flex;
         align-items: stretch;
-        gap: 2.4vmin;
+        gap: calc(var(--u) * 2.4);
         flex: 0 0 auto;
       }
       /* Pushed down clear of the device's own status-bar clock, and bigger. */
-      .clockbox { flex: 1 1 auto; min-width: 0; padding-top: 2.8vmin; }
+      .clockbox { flex: 1 1 auto; min-width: 0; padding-top: calc(var(--u) * 2.2); }
       .clock {
-        font-size: 13.8vmin;
+        font-size: calc(var(--u) * 12.4);
         font-weight: 750;
         line-height: 0.98;
         letter-spacing: 0;
         white-space: nowrap;
       }
-      .clock .sec { font-size: 3.9vmin; font-weight: 400; color: #7e93b3; }
-      .date { font-size: 2.9vmin; color: #b9c9df; margin-top: 0.5vmin; font-weight: 550; }
+      .clock .sec { font-size: calc(var(--u) * 3.5); font-weight: 400; color: #7e93b3; }
+      .date { font-size: calc(var(--u) * 2.7); color: #b9c9df; margin-top: calc(var(--u) * 0.5); font-weight: 550; }
 
       .weathernow {
         flex: 0 0 44%;
         background: rgba(23, 38, 61, 0.72);
         border: 1px solid #243650;
-        border-radius: 2.4vmin;
-        padding: 1.4vmin 2vmin;
+        border-radius: calc(var(--u) * 2.4);
+        padding: calc(var(--u) * 1.4) calc(var(--u) * 2);
         display: flex;
         flex-direction: column;
         justify-content: center;
         min-width: 0;
       }
-      .wlabel { font-size: 2vmin; color: #8fa6c4; font-weight: 650; letter-spacing: 0.08em; }
-      .wmain { display: flex; align-items: baseline; gap: 1.8vmin; margin-top: 0.4vmin; }
-      .bigtemp { font-size: 7vmin; font-weight: 750; line-height: 1; }
-      .cond { font-size: 3.3vmin; font-weight: 700; line-height: 1.15; }
+      .wlabel { font-size: calc(var(--u) * 2); color: #8fa6c4; font-weight: 650; letter-spacing: 0.08em; }
+      .wmain { display: flex; align-items: baseline; gap: calc(var(--u) * 1.8); margin-top: calc(var(--u) * 0.4); }
+      .bigtemp { font-size: calc(var(--u) * 6.4); font-weight: 750; line-height: 1; }
+      .cond { font-size: calc(var(--u) * 3.1); font-weight: 700; line-height: 1.15; }
       .cond .sym { color: #ffd166; }
-      .wdetail { font-size: 2.4vmin; color: #c3d3e8; margin-top: 0.5vmin; line-height: 1.3; }
+      .wdetail { font-size: calc(var(--u) * 2.3); color: #c3d3e8; margin-top: calc(var(--u) * 0.5); line-height: 1.3; }
       .wdetail .rain { color: #8ec5ff; font-weight: 650; }
-      .werr { font-size: 3vmin; color: #fca5a5; line-height: 1.35; }
+      .werr { font-size: calc(var(--u) * 3); color: #fca5a5; line-height: 1.35; }
 
       /* ---------- Weather strip: hourly + daily ---------- */
       .strip {
@@ -100,40 +107,41 @@
         min-height: 0;
         display: flex;
         flex-direction: column;
+        justify-content: space-evenly;
         background: rgba(17, 28, 46, 0.72);
         border: 1px solid #22334e;
-        border-radius: 2.4vmin;
-        padding: 1.2vmin 2.2vmin 1vmin;
+        border-radius: calc(var(--u) * 2.4);
+        padding: calc(var(--u) * 1) calc(var(--u) * 2.2) calc(var(--u) * 0.9);
         overflow: hidden;
       }
       .flabel {
         flex: 0 0 auto;
-        display: flex; align-items: baseline; gap: 2vmin;
-        font-size: 2.2vmin; color: #8fa6c4; font-weight: 650; letter-spacing: 0.08em;
+        display: flex; align-items: baseline; gap: calc(var(--u) * 2);
+        font-size: calc(var(--u) * 2.2); color: #8fa6c4; font-weight: 650; letter-spacing: 0.08em;
       }
       .flabel .sun { margin-left: auto; letter-spacing: 0; font-weight: 550; color: #b9c9df; white-space: nowrap; }
-      .flabel.daily-label { border-top: 1px solid #243650; padding-top: 1vmin; }
-      .hourly { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; }
-      .wempty { flex: 1 1 auto; text-align: center; font-size: 2.6vmin; color: #b9c9df; line-height: 1.4; }
+      .flabel.daily-label { border-top: 1px solid #243650; padding-top: calc(var(--u) * 1); }
+      .hourly { flex: 0 0 auto; display: flex; align-items: flex-start; }
+      .wempty { flex: 1 1 auto; text-align: center; font-size: calc(var(--u) * 2.6); color: #b9c9df; line-height: 1.4; }
       .hour { flex: 1 1 0; text-align: center; min-width: 0; }
-      .hour .ht { font-size: 2.1vmin; color: #8fa6c4; }
-      .hour .hs { font-size: 3vmin; line-height: 1.3; color: #ffd166; }
-      .hour .htemp { font-size: 2.8vmin; font-weight: 700; line-height: 1.15; }
-      .hour .hrain { font-size: 2vmin; color: #8ec5ff; min-height: 1.3em; }
-      .daily { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; }
+      .hour .ht { font-size: calc(var(--u) * 2.1); color: #8fa6c4; }
+      .hour .hs { font-size: calc(var(--u) * 2.7); line-height: 1.2; color: #ffd166; }
+      .hour .htemp { font-size: calc(var(--u) * 2.6); font-weight: 700; line-height: 1.15; }
+      .hour .hrain { font-size: calc(var(--u) * 2); color: #8ec5ff; min-height: 1.3em; }
+      .daily { flex: 0 0 auto; display: flex; align-items: flex-start; }
       .day { flex: 1 1 0; text-align: center; min-width: 0; }
-      .day .dname { font-size: 2.3vmin; color: #b9c9df; font-weight: 650; }
-      .day .dsym { font-size: 3.2vmin; line-height: 1.3; color: #ffd166; }
-      .day .dcond { font-size: 1.95vmin; color: #c3d3e8; min-height: 1.3em; }
-      .day .dtemp { font-size: 2.6vmin; font-weight: 700; line-height: 1.2; }
+      .day .dname { font-size: calc(var(--u) * 2.3); color: #b9c9df; font-weight: 650; }
+      .day .dsym { font-size: calc(var(--u) * 2.9); line-height: 1.2; color: #ffd166; }
+      .day .dcond { font-size: calc(var(--u) * 1.95); color: #c3d3e8; min-height: 1.3em; }
+      .day .dtemp { font-size: calc(var(--u) * 2.45); font-weight: 700; line-height: 1.2; }
       .day .dtemp .lo { color: #7e93b3; font-weight: 500; }
-      .day .drain { font-size: 2vmin; color: #8ec5ff; min-height: 1.3em; }
+      .day .drain { font-size: calc(var(--u) * 2); color: #8ec5ff; min-height: 1.3em; }
 
       /* ---------- Trains ---------- */
       .trains {
         flex: 0 0 auto;
         display: flex;
-        gap: 2.4vmin;
+        gap: calc(var(--u) * 2.4);
       }
       .station {
         flex: 1 1 0;
@@ -142,13 +150,13 @@
         flex-direction: column;
         background: rgba(17, 28, 46, 0.85);
         border: 1px solid #22334e;
-        border-radius: 2.6vmin;
-        padding: 1.2vmin 2.1vmin 0.9vmin;
+        border-radius: calc(var(--u) * 2.6);
+        padding: calc(var(--u) * 1.2) calc(var(--u) * 2.1) calc(var(--u) * 0.9);
         overflow: hidden;
       }
       .station h2 {
         flex: 0 0 auto;
-        font-size: 2.7vmin;
+        font-size: calc(var(--u) * 2.6);
         font-weight: 750;
         line-height: 1.15;
         white-space: nowrap;
@@ -158,35 +166,35 @@
       .station h2 .arrow { color: #7e93b3; font-weight: 500; }
       .station.srl h2 .from { color: #5eead4; }
       .station.sol h2 .from { color: #fcd34d; }
-      .station .tosub { font-size: 1.9vmin; font-weight: 550; color: #8fa6c4; }
+      .station .tosub { font-size: calc(var(--u) * 1.9); font-weight: 550; color: #8fa6c4; }
 
       .next {
         position: relative;
-        margin-top: 1vmin;
-        border-radius: 2vmin;
-        padding: 1vmin 1.8vmin 0.9vmin;
+        margin-top: calc(var(--u) * 1);
+        border-radius: calc(var(--u) * 2);
+        padding: calc(var(--u) * 1) calc(var(--u) * 1.8) calc(var(--u) * 0.9);
         flex: 0 0 auto;
       }
       .srl .next { background: rgba(13, 84, 76, 0.45); border: 1px solid rgba(45, 212, 191, 0.45); }
       .sol .next { background: rgba(92, 64, 10, 0.42); border: 1px solid rgba(251, 191, 36, 0.42); }
-      .next .nlabel { position: absolute; top: 1.1vmin; right: 1.8vmin; font-size: 2vmin; font-weight: 700; letter-spacing: 0.14em; color: #c3d3e8; }
-      .next .nrow { display: flex; align-items: baseline; gap: 1.2vmin; margin-top: 0.2vmin; }
-      .next .ntime { font-size: 6.6vmin; font-weight: 800; line-height: 1.02; }
-      .next .ncount { font-size: 3.4vmin; font-weight: 800; white-space: nowrap; }
+      .next .nlabel { position: absolute; top: calc(var(--u) * 1.1); right: calc(var(--u) * 1.8); font-size: calc(var(--u) * 2); font-weight: 700; letter-spacing: 0.14em; color: #c3d3e8; }
+      .next .nrow { display: flex; align-items: baseline; gap: calc(var(--u) * 1.2); margin-top: calc(var(--u) * 0.2); }
+      .next .ntime { font-size: calc(var(--u) * 6); font-weight: 800; line-height: 1.02; }
+      .next .ncount { font-size: calc(var(--u) * 3.1); font-weight: 800; white-space: nowrap; }
       .srl .ncount { color: #5eead4; }
       .sol .ncount { color: #fcd34d; }
-      .next .ncount small { font-size: 2.4vmin; font-weight: 650; }
+      .next .ncount small { font-size: calc(var(--u) * 2.4); font-weight: 650; }
       .next .nmeta {
-        display: flex; align-items: center; gap: 1.1vmin; flex-wrap: wrap;
-        margin-top: 0.6vmin; font-size: 2.35vmin;
+        display: flex; align-items: center; gap: calc(var(--u) * 1.1); flex-wrap: wrap;
+        margin-top: calc(var(--u) * 0.6); font-size: calc(var(--u) * 2.35);
       }
       .next .ndest { font-weight: 650; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
       .plat {
         display: inline-block;
         background: #e8eef7; color: #0b1524;
-        border-radius: 1vmin;
-        padding: 0.15vmin 1vmin;
+        border-radius: calc(var(--u) * 1);
+        padding: calc(var(--u) * 0.15) calc(var(--u) * 1);
         font-weight: 800;
         white-space: nowrap;
       }
@@ -198,55 +206,65 @@
 
       .rows { display: flex; flex-direction: column; }
       .train {
-        display: flex; align-items: center; gap: 1.2vmin;
+        display: flex; align-items: center; gap: calc(var(--u) * 1.2);
         border-top: 1px solid #22334e;
-        padding: 0.6vmin 0 0.2vmin;
+        padding: calc(var(--u) * 0.5) 0 calc(var(--u) * 0.2);
         min-width: 0;
       }
-      .train .ttime { font-size: 3.3vmin; font-weight: 750; flex: 0 0 auto; }
+      .train .ttime { font-size: calc(var(--u) * 3.1); font-weight: 750; flex: 0 0 auto; }
       .train .tdest {
         flex: 1 1 auto; min-width: 0;
-        font-size: 2.3vmin; font-weight: 600; color: #d7e3f2;
+        font-size: calc(var(--u) * 2.3); font-weight: 600; color: #d7e3f2;
         line-height: 1.18;
       }
-      .train .tmeta { flex: 0 0 auto; text-align: right; font-size: 2.3vmin; line-height: 1.25; }
-      .train .tcount { color: #8fa6c4; font-size: 2.1vmin; }
-      .reason { font-size: 1.9vmin; color: #fbbf24; line-height: 1.3; padding-bottom: 0.6vmin; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .empty { font-size: 2.9vmin; color: #b9c9df; line-height: 1.45; padding: 3vmin 0; }
+      .train .tmeta { flex: 0 0 auto; text-align: right; font-size: calc(var(--u) * 2.3); line-height: 1.25; }
+      .train .tcount { color: #8fa6c4; font-size: calc(var(--u) * 2.1); }
+      .reason { font-size: calc(var(--u) * 1.9); color: #fbbf24; line-height: 1.3; padding-bottom: calc(var(--u) * 0.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .empty { font-size: calc(var(--u) * 2.9); color: #b9c9df; line-height: 1.45; padding: calc(var(--u) * 3) 0; }
       .empty.err { color: #fca5a5; }
-      .errline { font-size: 2.15vmin; color: #fca5a5; padding-top: 0.8vmin; line-height: 1.35; }
+      .errline { font-size: calc(var(--u) * 2.15); color: #fca5a5; padding-top: calc(var(--u) * 0.8); line-height: 1.35; }
 
       /* ---------- Footer ---------- */
       .foot {
         flex: 0 0 auto;
         display: flex;
         align-items: center;
-        gap: 2vmin;
+        gap: calc(var(--u) * 2);
       }
-      .foot .note { flex: 1 1 auto; min-width: 0; font-size: 2.05vmin; color: #93a9c6; line-height: 1.32; }
+      .foot .note { flex: 1 1 auto; min-width: 0; font-size: calc(var(--u) * 1.95); color: #93a9c6; line-height: 1.3; }
       .foot .note b { color: #c3d3e8; }
       .refreshbtn {
         flex: 0 0 auto;
         background: #1d4ed8; color: #fff; border: 0;
-        border-radius: 1.8vmin;
+        border-radius: calc(var(--u) * 1.8);
         font: inherit;
-        font-size: 2.7vmin; font-weight: 750;
-        padding: 1.2vmin 2.6vmin;
+        font-size: calc(var(--u) * 2.7); font-weight: 750;
+        padding: calc(var(--u) * 1.2) calc(var(--u) * 2.6);
         min-height: 44px; min-width: 44px;
         cursor: pointer;
         -webkit-appearance: none;
         touch-action: manipulation;
       }
       .refreshbtn:active { background: #1e40af; }
+      .footbtns { flex: 0 0 auto; display: flex; gap: calc(var(--u) * 1.2); }
+      .fsbtn { background: #243650; }
+      .fsbtn:active { background: #1b2a42; }
+      /* Narrow portrait (phone): buttons drop to their own full-width row
+         instead of squeezing the note into a tall column. */
+      @media (max-aspect-ratio: 3/4) {
+        .foot { flex-wrap: wrap; }
+        .footbtns { width: 100%; }
+        .footbtns .refreshbtn { flex: 1 1 0; }
+      }
       .refreshbtn[disabled] { opacity: 0.65; }
     </style>
   </head>
   <body>
-    <main class="board" aria-label="屋企天氣火車看板">
+    <main class="board" id="board" aria-label="屋企天氣火車看板">
       <canvas id="wxcanvas" aria-hidden="true"></canvas>
       <section class="top">
         <div class="clockbox">
-          <div class="clock"><span id="clock">--:--</span><span class="sec" id="clocksec"></span></div>
+          <div class="clock" id="clockline"><span id="clock">--:--</span><span class="sec" id="clocksec"></span></div>
           <div class="date" id="dateline">載入中…</div>
         </div>
         <div class="weathernow" id="weathernow">
@@ -279,7 +297,10 @@
           <span id="updated">每分鐘自動更新</span> · <span id="wakestate">保持長開：申請中…</span><br />
           Beautiful Trains / National Rail · 天氣 Open-Meteo / MET Norway
         </div>
-        <button type="button" class="refreshbtn" id="refreshbtn">↻ 立即更新</button>
+        <div class="footbtns">
+          <button type="button" class="refreshbtn fsbtn" id="fsbtn">⛶ 全螢幕</button>
+          <button type="button" class="refreshbtn" id="refreshbtn">↻ 立即更新</button>
+        </div>
       </footer>
     </main>
 
@@ -299,6 +320,56 @@
       }
       function el(id) { return document.getElementById(id); }
       function round1(n) { return Math.round(n * 10) / 10; }
+
+      /* ---------- Fit the board to the visible area ----------
+         The HomeView browser bar leaves a visible area wider than tall, and
+         entering fullscreen changes it again. Measure the sections' natural
+         heights and scale --u so the total exactly fits: no section is ever
+         squeezed into the next (the old overlapping text), and spare height
+         grows the type instead of leaving black margins. */
+      function naturalHeight(node) {
+        var cs = window.getComputedStyle(node);
+        var h = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+        for (var i = 0; i < node.children.length; i++) {
+          var child = node.children[i];
+          var ccs = window.getComputedStyle(child);
+          h += child.offsetHeight +
+            parseFloat(ccs.marginTop) + parseFloat(ccs.marginBottom);
+        }
+        return h;
+      }
+      function fitBoard() {
+        var board = el("board");
+        if (!board) { return; }
+        var base = Math.min(window.innerWidth, window.innerHeight) / 100;
+        var u = base;
+        for (var iter = 0; iter < 4; iter++) {
+          document.documentElement.style.setProperty("--u", u + "px");
+          var cs = window.getComputedStyle(board);
+          var gap = parseFloat(cs.rowGap) || u * 0.9;
+          var needed = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) +
+            gap * 3 +
+            board.querySelector(".top").offsetHeight +
+            naturalHeight(el("strip")) +
+            board.querySelector(".trains").offsetHeight +
+            board.querySelector(".foot").offsetHeight;
+          var ratio = board.clientHeight / needed;
+          /* Width guard for the nowrap lines (clock, forecast labels). */
+          var clock = el("clockline");
+          if (clock.scrollWidth > clock.clientWidth) {
+            ratio = Math.min(ratio, clock.clientWidth / clock.scrollWidth);
+          }
+          var labels = board.querySelectorAll(".flabel");
+          for (var j = 0; j < labels.length; j++) {
+            if (labels[j].scrollWidth > labels[j].clientWidth) {
+              ratio = Math.min(ratio, labels[j].clientWidth / labels[j].scrollWidth);
+            }
+          }
+          if (ratio > 0.995 && ratio < 1.005) { break; }
+          u = Math.max(base * 0.55, Math.min(base * 1.3, u * ratio));
+        }
+        document.documentElement.style.setProperty("--u", u + "px");
+      }
 
       function tickClock() {
         var now = new Date();
@@ -566,6 +637,7 @@
         }).join("");
         el("sundata").textContent = w.sunLine || "";
         el("strip").style.display = "";
+        fitBoard();
       }
 
       function renderWeatherError() {
@@ -576,6 +648,7 @@
         el("daily").innerHTML = "";
         el("sundata").textContent = "";
         el("strip").style.display = "";
+        fitBoard();
       }
 
       function loadWeatherOpenMeteo() {
@@ -788,6 +861,7 @@
           el(boxId).innerHTML =
             '<div class="empty">暫時冇經 Moor Street 嘅班次（可能已過尾班車）。</div>' +
             (trainError[boxId] ? '<div class="errline">更新失敗，稍後自動再試。</div>' : "");
+          fitBoard();
           return;
         }
 
@@ -837,6 +911,7 @@
         var box = el(boxId);
         box.style.display = "contents";
         box.innerHTML = html;
+        fitBoard();
       }
 
       function loadTrains(station, boxId) {
@@ -858,6 +933,7 @@
               box.style.display = "";
               box.innerHTML =
                 '<div class="empty err">班次暫時載入唔到，請撳「立即更新」再試。</div>';
+              fitBoard();
             }
             return false;
           });
@@ -890,6 +966,46 @@
       }
 
 
+      /* ---------- Fullscreen ----------
+         The HomeView browser shows its own bar (close / address / clock) over
+         the page; the Fullscreen API is the page's only way to ask the
+         device to hide it. Needs a tap, so it lives on a button (and a
+         double-tap anywhere else on the board). */
+      function isFullscreen() {
+        return !!(document.fullscreenElement || document.webkitFullscreenElement);
+      }
+      function syncFsButton() {
+        el("fsbtn").textContent = isFullscreen() ? "⛶ 退出全螢幕" : "⛶ 全螢幕";
+      }
+      function toggleFullscreen() {
+        if (isFullscreen()) {
+          if (document.exitFullscreen) { document.exitFullscreen(); }
+          else if (document.webkitExitFullscreen) { document.webkitExitFullscreen(); }
+          return;
+        }
+        var root = document.documentElement;
+        var req = root.requestFullscreen || root.webkitRequestFullscreen;
+        if (!req) {
+          el("fsbtn").textContent = "此機唔支援全螢幕";
+          return;
+        }
+        function plain() {
+          try { req.call(root); }
+          catch (e) { el("fsbtn").textContent = "全螢幕失敗，再試一次"; }
+        }
+        try {
+          var p = req.call(root, { navigationUI: "hide" });
+          if (p && p.catch) { p.catch(plain); }
+        } catch (e) { plain(); }
+      }
+      function onFullscreenChange() {
+        syncFsButton();
+        fitBoard();
+        fxResize();
+        fxSeed();
+        fxStart();
+      }
+
       /* ---------- Screen Wake Lock (keep the HomeView display on) ---------- */
       var wakeLock = null;
       function setWakeText(text) { el("wakestate").textContent = "保持長開：" + text; }
@@ -915,13 +1031,24 @@
       fxResize();
       fxSeed();
       fxStart();
-      window.addEventListener("resize", function () { fxResize(); fxSeed(); fxStart(); });
+      window.addEventListener("resize", function () {
+        fitBoard(); fxResize(); fxSeed(); fxStart();
+      });
+      document.addEventListener("fullscreenchange", onFullscreenChange);
+      document.addEventListener("webkitfullscreenchange", onFullscreenChange);
+      el("fsbtn").addEventListener("click", toggleFullscreen);
+      el("board").addEventListener("dblclick", function (e) {
+        if (e.target.closest && e.target.closest("button")) { return; }
+        toggleFullscreen();
+      });
 
       el("refreshbtn").addEventListener("click", refreshAll);
       document.addEventListener("visibilitychange", function () {
         if (!document.hidden) { refreshAll(); requestWakeLock(); fxStart(); }
       });
       document.addEventListener("click", requestWakeLock);
+      fitBoard();
+      syncFsButton();
       tickClock();
       setInterval(tickClock, 1000);
       requestWakeLock();
