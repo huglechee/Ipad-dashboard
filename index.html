@@ -1,0 +1,557 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="theme-color" content="#0b1220" />
+    <meta name="apple-mobile-web-app-title" content="屋企看板" />
+    <link rel="icon" href="data:," />
+    <title>屋企看板（舊 iPad 版）</title>
+    <style>
+      * { box-sizing: border-box; }
+      html, body { margin: 0; padding: 0; background: #0b1220; }
+      body {
+        color: #f2f5f9;
+        font-family: -apple-system, "Helvetica Neue", "PingFang TC", "PingFang HK", Arial, sans-serif;
+        font-size: 18px;
+        line-height: 1.3;
+        padding: 10px 14px 8px 14px;
+        -webkit-text-size-adjust: 100%;
+      }
+      .wrap { max-width: 1280px; margin: 0 auto; }
+
+      /* Header: clock + refresh */
+      .head { overflow: hidden; border-bottom: 2px solid #22314d; padding-bottom: 6px; }
+      .clockbox { float: left; }
+      .clock { font-size: 58px; font-weight: 700; line-height: 1; letter-spacing: 1px; }
+      .clock .sec { font-size: 24px; font-weight: 400; color: #8fa3bf; }
+      .date { font-size: 20px; color: #b9c7dc; margin-top: 2px; }
+      .headright { float: right; text-align: right; padding-top: 4px; }
+      .refreshbtn {
+        background: #1d4ed8; color: #ffffff; border: 0; border-radius: 10px;
+        font-size: 20px; font-weight: 700; padding: 9px 20px; min-height: 44px;
+        cursor: pointer; -webkit-appearance: none;
+      }
+      .refreshbtn:active { background: #1e40af; }
+      .updated { color: #8fa3bf; font-size: 14px; margin-top: 5px; }
+
+      /* Two columns on iPad (landscape and portrait), stacked on phones */
+      .cols { overflow: hidden; margin-top: 8px; }
+      .col-weather { float: left; width: 38%; padding-right: 14px; }
+      .col-trains { float: left; width: 62%; }
+      @media (max-width: 759px) {
+        .col-weather, .col-trains { float: none; width: 100%; padding-right: 0; }
+        .clock { font-size: 52px; }
+        .clock .sec { font-size: 22px; }
+        .date { font-size: 18px; }
+        body { padding: 12px 12px 10px 12px; font-size: 17px; }
+      }
+
+      .panel {
+        background: #111c30; border: 1px solid #22314d; border-radius: 14px;
+        padding: 10px 14px; margin-bottom: 8px;
+      }
+      .panel h2 { margin: 0 0 6px 0; font-size: 22px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .panel h2 .sub { color: #8fa3bf; font-size: 15px; font-weight: 400; }
+
+      /* Weather */
+      .tempnow { overflow: hidden; }
+      .bigtemp { float: left; font-size: 62px; font-weight: 700; line-height: 1; }
+      .condbox { float: left; margin-left: 14px; padding-top: 6px; }
+      .cond { font-size: 26px; font-weight: 700; }
+      .feels { font-size: 19px; color: #b9c7dc; margin-top: 2px; }
+      .rainline { font-size: 18px; margin-top: 6px; color: #cfe3ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .hourly { margin-top: 8px; border-top: 1px solid #22314d; padding-top: 6px; overflow: hidden; }
+      .hour { float: left; width: 16.66%; text-align: center; }
+      .hour .ht { color: #8fa3bf; font-size: 15px; }
+      .hour .hs { font-size: 20px; line-height: 1.15; }
+      .hour .htemp { font-size: 19px; font-weight: 700; }
+      .hour .hrain { color: #7db3f5; font-size: 14px; }
+      .daily { margin-top: 8px; border-top: 1px solid #22314d; padding-top: 4px; }
+      .day { overflow: hidden; padding: 2px 0; font-size: 18px; white-space: nowrap; }
+      .day .dname { float: left; width: 22%; }
+      .day .dcond { float: left; width: 44%; color: #b9c7dc; overflow: hidden; text-overflow: ellipsis; }
+      .day .dtemp { float: left; width: 34%; text-align: right; font-weight: 700; }
+      .day .dtemp .lo { color: #8fa3bf; font-weight: 400; }
+
+      /* Trains */
+      .train { overflow: hidden; padding: 5px 0; border-top: 1px solid #22314d; }
+      .train:first-child { border-top: 0; }
+      .ttime { float: left; width: 19%; font-size: 29px; font-weight: 700; line-height: 1.15; }
+      .tdest { float: left; width: 49%; padding-top: 1px; }
+      .tdest .dest { font-size: 20px; font-weight: 700; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .tdest .via { color: #8fa3bf; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .tstat { float: left; width: 32%; text-align: right; padding-top: 1px; }
+      .plat {
+        display: inline-block; background: #22314d; color: #f2f5f9;
+        border-radius: 7px; padding: 1px 8px; font-size: 16px; font-weight: 700;
+      }
+      .status { font-size: 18px; font-weight: 700; margin-top: 1px; }
+      .status.ok { color: #4ade80; }
+      .status.late { color: #fbbf24; }
+      .status.cancel { color: #f87171; }
+      .countdown { color: #8fa3bf; font-size: 14px; }
+      .reason { color: #fbbf24; font-size: 14px; clear: both; padding-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .empty, .loading { color: #b9c7dc; font-size: 19px; padding: 6px 0; }
+      .errline { color: #f87171; font-size: 15px; margin-top: 4px; }
+      .note { color: #cfe3ff; font-size: 15px; margin-top: 4px; }
+
+      .foot {
+        border-top: 2px solid #22314d; padding-top: 6px; margin-top: 0;
+        color: #8fa3bf; font-size: 13px; line-height: 1.4;
+      }
+      .foot b { color: #b9c7dc; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap" id="wrap">
+      <div class="head">
+        <div class="clockbox">
+          <div class="clock"><span id="clock">--:--</span><span class="sec" id="clocksec"></span></div>
+          <div class="date" id="dateline">載入中…</div>
+        </div>
+        <div class="headright">
+          <button type="button" class="refreshbtn" id="refreshbtn">↻ 更新</button>
+          <div class="updated" id="updated">每分鐘自動更新</div>
+        </div>
+      </div>
+
+      <div class="cols">
+        <div class="col-weather">
+          <div class="panel">
+            <h2>Shirley 天氣</h2>
+            <div id="weather"><div class="loading">載入天氣中…</div></div>
+          </div>
+        </div>
+
+        <div class="col-trains">
+          <div class="panel">
+            <h2>Shirley → Birmingham Moor Street <span class="sub">即時班次</span></h2>
+            <div id="trains-srl"><div class="loading">載入班次中…</div></div>
+          </div>
+          <div class="panel">
+            <h2>Solihull → Birmingham Moor Street <span class="sub">即時班次</span></h2>
+            <div id="trains-sol"><div class="loading">載入班次中…</div></div>
+            <div class="note">Solihull 冇直達 New Street：Moor Street 落車，行 5–8 分鐘到。</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="foot">
+        <b>全屏冇白色 bar：</b>用 Safari 開呢頁 → 分享 →「加入主畫面」，之後由主畫面開（喺「檔案」入面開會有白色工具列）。
+        長開：自動鎖定設「永不」、長插電。火車：Beautiful Trains / National Rail；天氣：Open-Meteo。出門前請再確認月台顯示屏。
+      </div>
+    </div>
+
+    <script>
+      /* Written in plain ES5 + XMLHttpRequest so iOS 12 Safari (iPad Air 1)
+         can parse and run it. No fetch, no arrow functions, no template
+         literals, no optional chaining. */
+      var WEEKDAYS = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
+      var lastGoodTrains = {};
+      var refreshing = false;
+
+      function pad(n) { return (n < 10 ? "0" : "") + n; }
+      function esc(s) {
+        return String(s == null ? "" : s)
+          .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+      function el(id) { return document.getElementById(id); }
+      function round1(n) { return Math.round(n * 10) / 10; }
+
+      function tickClock() {
+        var now = new Date();
+        el("clock").innerHTML = pad(now.getHours()) + ":" + pad(now.getMinutes());
+        el("clocksec").innerHTML = ":" + pad(now.getSeconds());
+        el("dateline").innerHTML =
+          now.getFullYear() + " 年 " + (now.getMonth() + 1) + " 月 " + now.getDate() + " 日 · " +
+          WEEKDAYS[now.getDay()];
+      }
+
+      function getJSON(url, onOk, onFail) {
+        var xhr = new XMLHttpRequest();
+        xhr.open("GET", url, true);
+        xhr.timeout = 20000;
+        xhr.onreadystatechange = function () {
+          if (xhr.readyState !== 4) { return; }
+          if (xhr.status >= 200 && xhr.status < 300) {
+            try { onOk(JSON.parse(xhr.responseText)); }
+            catch (e) { onFail(); }
+          } else {
+            onFail();
+          }
+        };
+        xhr.onerror = function () { onFail(); };
+        xhr.ontimeout = function () { onFail(); };
+        xhr.send();
+      }
+
+      /* ---------- Weather ---------- */
+      function wmoText(code) {
+        if (code === 0) { return ["晴朗", "☀"]; }
+        if (code === 1 || code === 2) { return ["大致天晴", "☀"]; }
+        if (code === 3) { return ["多雲", "☁"]; }
+        if (code === 45 || code === 48) { return ["有霧", "☁"]; }
+        if (code === 51 || code === 53 || code === 55) { return ["毛毛雨", "☂"]; }
+        if (code === 56 || code === 57) { return ["凍雨", "☂"]; }
+        if (code === 61 || code === 63 || code === 65) { return ["落雨", "☂"]; }
+        if (code === 66 || code === 67) { return ["凍雨", "☂"]; }
+        if (code === 71 || code === 73 || code === 75 || code === 77) { return ["落雪", "❄"]; }
+        if (code === 80 || code === 81 || code === 82) { return ["驟雨", "☂"]; }
+        if (code === 85 || code === 86) { return ["陣雪", "❄"]; }
+        if (code === 95 || code === 96 || code === 99) { return ["雷暴", "⚡"]; }
+        return ["天氣", "☁"];
+      }
+      function metText(symbol) {
+        var s = String(symbol || "");
+        if (s.indexOf("thunder") >= 0) { return ["雷暴", "⚡"]; }
+        if (s.indexOf("snow") >= 0 || s.indexOf("sleet") >= 0) { return ["落雪", "❄"]; }
+        if (s.indexOf("rain") >= 0) { return ["落雨", "☂"]; }
+        if (s.indexOf("fog") >= 0) { return ["有霧", "☁"]; }
+        if (s.indexOf("partlycloudy") >= 0) { return ["部分時間有陽光", "☀"]; }
+        if (s.indexOf("fair") >= 0 || s.indexOf("clearsky") >= 0) { return ["晴朗", "☀"]; }
+        return ["多雲", "☁"];
+      }
+
+      function renderWeather(w) {
+        var html = "";
+        html += '<div class="tempnow"><div class="bigtemp">' + Math.round(w.temp) + '°</div>';
+        html += '<div class="condbox"><div class="cond">' + esc(w.symbol) + " " + esc(w.cond) + "</div>";
+        html += '<div class="feels">體感' + (w.feelsApprox ? "約 " : " ") + Math.round(w.feels) + "°C</div></div></div>";
+        html += '<div class="rainline">' + esc(w.rainLine) + "</div>";
+        if (w.hourly.length) {
+          html += '<div class="hourly">';
+          for (var i = 0; i < w.hourly.length; i++) {
+            var h = w.hourly[i];
+            html += '<div class="hour"><div class="ht">' + esc(h.time) + '</div>' +
+              '<div class="hs">' + esc(h.symbol) + '</div>' +
+              '<div class="htemp">' + Math.round(h.temp) + '°</div>' +
+              '<div class="hrain">' + esc(h.rain) + "</div></div>";
+          }
+          html += "</div>";
+        }
+        if (w.daily.length) {
+          html += '<div class="daily">';
+          for (var j = 0; j < w.daily.length; j++) {
+            var d = w.daily[j];
+            html += '<div class="day"><div class="dname">' + esc(d.name) + '</div>' +
+              '<div class="dcond">' + esc(d.symbol) + " " + esc(d.cond) + (d.rain ? " · " + esc(d.rain) : "") + '</div>' +
+              '<div class="dtemp">' + Math.round(d.hi) + '° <span class="lo">/ ' + Math.round(d.lo) + "°</span></div></div>";
+          }
+          html += "</div>";
+        }
+        el("weather").innerHTML = html;
+        fitPage();
+      }
+
+      function loadWeatherOpenMeteo(done) {
+        var url = "https://api.open-meteo.com/v1/forecast?latitude=52.41&longitude=-1.85" +
+          "&current=temperature_2m,apparent_temperature,weather_code" +
+          "&hourly=temperature_2m,precipitation_probability,weather_code" +
+          "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
+          "&timezone=Europe%2FLondon&forecast_days=5";
+        getJSON(url, function (data) {
+          if (!data || !data.current || !data.hourly || !data.daily) { done(false); return; }
+          var now = new Date();
+          var nowKey = now.getFullYear() + "-" + pad(now.getMonth() + 1) + "-" + pad(now.getDate()) +
+            "T" + pad(now.getHours());
+          var idx = 0;
+          for (var i = 0; i < data.hourly.time.length; i++) {
+            if (data.hourly.time[i].substring(0, 13) === nowKey) { idx = i; break; }
+            if (data.hourly.time[i].substring(0, 13) < nowKey) { idx = i; }
+          }
+          var cond = wmoText(data.current.weather_code);
+          var rainNow = data.hourly.precipitation_probability[idx];
+          var rainToday = data.daily.precipitation_probability_max[0];
+          var hourly = [];
+          for (var k = idx + 1; k < data.hourly.time.length && hourly.length < 6; k++) {
+            var hc = wmoText(data.hourly.weather_code[k]);
+            hourly.push({
+              time: data.hourly.time[k].substring(11, 16),
+              symbol: hc[1],
+              temp: data.hourly.temperature_2m[k],
+              rain: (data.hourly.precipitation_probability[k] == null ? "" :
+                data.hourly.precipitation_probability[k] + "%")
+            });
+          }
+          var daily = [];
+          for (var m = 0; m < data.daily.time.length && daily.length < 4; m++) {
+            var parts = data.daily.time[m].split("-");
+            var dDate = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+            var dc = wmoText(data.daily.weather_code[m]);
+            daily.push({
+              name: m === 0 ? "今日" : (m === 1 ? "聽日" : WEEKDAYS[dDate.getDay()]),
+              cond: dc[0], symbol: dc[1],
+              hi: data.daily.temperature_2m_max[m],
+              lo: data.daily.temperature_2m_min[m],
+              rain: (data.daily.precipitation_probability_max[m] == null ? "" :
+                "雨 " + data.daily.precipitation_probability_max[m] + "%")
+            });
+          }
+          renderWeather({
+            temp: data.current.temperature_2m,
+            feels: data.current.apparent_temperature,
+            feelsApprox: false,
+            cond: cond[0], symbol: cond[1],
+            rainLine: "降雨 " + (rainNow == null ? "—" : rainNow + "%") +
+              (rainToday == null ? "" : " · 今日最高 " + rainToday + "%"),
+            hourly: hourly, daily: daily
+          });
+          done(true);
+        }, function () { done(false); });
+      }
+
+      function loadWeatherMet(done) {
+        var url = "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=52.41&lon=-1.85";
+        getJSON(url, function (data) {
+          if (!data || !data.properties || !data.properties.timeseries ||
+              !data.properties.timeseries.length) { done(false); return; }
+          var series = data.properties.timeseries;
+          var first = series[0].data;
+          var det = first.instant.details;
+          var temp = det.air_temperature;
+          /* Apparent temperature (Bureau of Meteorology formula) as feels-like. */
+          var e = (det.relative_humidity / 100) * 6.105 *
+            Math.exp(17.27 * temp / (237.7 + temp));
+          var feels = temp + 0.33 * e - 0.70 * det.wind_speed - 4.0;
+          var symbol = first.next_1_hours ? first.next_1_hours.summary.symbol_code : "";
+          var cond = metText(symbol);
+          var rainAmt = (first.next_1_hours && first.next_1_hours.details) ?
+            first.next_1_hours.details.precipitation_amount : null;
+          var hourly = [];
+          for (var i = 1; i < series.length && hourly.length < 6; i++) {
+            var t = new Date(series[i].time);
+            var hd = series[i].data;
+            var hs = hd.next_1_hours ? hd.next_1_hours.summary.symbol_code : "";
+            var ha = (hd.next_1_hours && hd.next_1_hours.details) ?
+              hd.next_1_hours.details.precipitation_amount : null;
+            hourly.push({
+              time: pad(t.getHours()) + ":00",
+              symbol: metText(hs)[1],
+              temp: hd.instant.details.air_temperature,
+              rain: (ha == null || ha === 0) ? "" : round1(ha) + "mm"
+            });
+          }
+          var byDay = {};
+          var order = [];
+          for (var j = 0; j < series.length; j++) {
+            var dt = new Date(series[j].time);
+            var key = dt.getFullYear() + "-" + pad(dt.getMonth() + 1) + "-" + pad(dt.getDate());
+            var tv = series[j].data.instant.details.air_temperature;
+            if (!byDay[key]) {
+              byDay[key] = { hi: tv, lo: tv, date: dt, symbol: "" };
+              order.push(key);
+            }
+            if (tv > byDay[key].hi) { byDay[key].hi = tv; }
+            if (tv < byDay[key].lo) { byDay[key].lo = tv; }
+            if (dt.getHours() >= 11 && dt.getHours() <= 14 &&
+                series[j].data.next_6_hours) {
+              byDay[key].symbol = series[j].data.next_6_hours.summary.symbol_code;
+            }
+          }
+          var daily = [];
+          for (var m = 0; m < order.length && daily.length < 4; m++) {
+            var rec = byDay[order[m]];
+            var dc = metText(rec.symbol);
+            daily.push({
+              name: m === 0 ? "今日" : (m === 1 ? "聽日" : WEEKDAYS[rec.date.getDay()]),
+              cond: dc[0], symbol: dc[1], hi: rec.hi, lo: rec.lo, rain: ""
+            });
+          }
+          renderWeather({
+            temp: temp, feels: feels, feelsApprox: true,
+            cond: cond[0], symbol: cond[1],
+            rainLine: "未來一小時降雨量 " + (rainAmt == null ? "—" : round1(rainAmt) + " mm") +
+              " · 濕度 " + Math.round(det.relative_humidity) + "%",
+            hourly: hourly, daily: daily
+          });
+          done(true);
+        }, function () { done(false); });
+      }
+
+      function loadWeather(done) {
+        loadWeatherOpenMeteo(function (ok) {
+          if (ok) { done(); return; }
+          loadWeatherMet(function (ok2) {
+            if (!ok2) {
+              el("weather").innerHTML =
+                '<div class="empty">天氣暫時載入唔到，稍後會自動再試。</div>';
+            }
+            done();
+          });
+        });
+      }
+
+      /* ---------- Trains ---------- */
+      /* Destinations whose trains from Shirley / Solihull call at
+         Birmingham Moor Street. Opposite-direction trains (Stratford,
+         Dorridge, Leamington, London Marylebone, Oxford…) are filtered out. */
+      var VIA_MOOR = ["Moor Street", "Snow Hill", "Kidderminster", "Worcester",
+        "Stourbridge", "Great Malvern"];
+      function goesViaMoor(destination) {
+        for (var i = 0; i < VIA_MOOR.length; i++) {
+          if (String(destination || "").indexOf(VIA_MOOR[i]) >= 0) { return true; }
+        }
+        return false;
+      }
+
+      function minutesUntil(hhmm) {
+        var parts = String(hhmm || "").split(":");
+        if (parts.length !== 2) { return null; }
+        var now = new Date();
+        var diff = (parseInt(parts[0], 10) * 60 + parseInt(parts[1], 10)) -
+          (now.getHours() * 60 + now.getMinutes());
+        if (diff < -720) { diff += 1440; }
+        return diff;
+      }
+
+      function renderTrains(boxId, data) {
+        var deps = [];
+        var all = (data && data.departures) ? data.departures : [];
+        for (var i = 0; i < all.length && deps.length < 3; i++) {
+          if (goesViaMoor(all[i].destination)) { deps.push(all[i]); }
+        }
+        if (!deps.length) {
+          el(boxId).innerHTML =
+            '<div class="empty">暫時冇經 Moor Street 嘅班次（可能已過尾班車）。</div>';
+          fitPage();
+          return;
+        }
+        var html = "";
+        for (var j = 0; j < deps.length; j++) {
+          var d = deps[j];
+          var status = String(d.status || "");
+          var expected = String(d.expected || "");
+          var statusHtml, countdownTime = d.scheduled;
+          if (status.indexOf("cancel") >= 0 || expected === "Cancelled") {
+            statusHtml = '<div class="status cancel">已取消</div>';
+          } else if (expected && expected !== "On time") {
+            statusHtml = '<div class="status late">預計 ' + esc(expected) + "</div>";
+            countdownTime = expected;
+          } else if (status.indexOf("delay") >= 0 || status.indexOf("late") >= 0) {
+            statusHtml = '<div class="status late">延誤</div>';
+          } else {
+            statusHtml = '<div class="status ok">準時</div>';
+          }
+          var mins = minutesUntil(countdownTime);
+          var cd = "";
+          if (status.indexOf("cancel") < 0 && expected !== "Cancelled" && mins !== null) {
+            cd = mins <= 0 ? "即將開出" : mins + " 分鐘後";
+          }
+          var via = String(d.destination || "").indexOf("Moor Street") >= 0 ?
+            "直達 Moor Street" : "經 Moor Street";
+          html += '<div class="train">' +
+            '<div class="ttime">' + esc(d.scheduled) + "</div>" +
+            '<div class="tdest"><div class="dest">' + esc(d.destination) + "</div>" +
+            '<div class="via">' + via + (d.operator ? " · " + esc(d.operator) : "") + "</div></div>" +
+            '<div class="tstat">' +
+            (d.platform ? '<span class="plat">月台 ' + esc(d.platform) + "</span>"
+                        : '<span class="plat">月台待定</span>') +
+            statusHtml +
+            (cd ? '<div class="countdown">' + cd + "</div>" : "") +
+            "</div>";
+          var reason = d.cancelReason || d.delayReason;
+          if (reason) { html += '<div class="reason">' + esc(reason) + "</div>"; }
+          html += "</div>";
+        }
+        if (data.stale) {
+          html += '<div class="errline">資料可能稍舊，下一分鐘會再更新。</div>';
+        }
+        el(boxId).innerHTML = html;
+        fitPage();
+      }
+
+      function loadTrains(station, boxId, done) {
+        var url = "https://api.beautifultrains.app/v1/departures?station=" +
+          station + "&limit=20";
+        getJSON(url, function (data) {
+          lastGoodTrains[boxId] = data;
+          renderTrains(boxId, data);
+          done(true);
+        }, function () {
+          if (lastGoodTrains[boxId]) {
+            renderTrains(boxId, lastGoodTrains[boxId]);
+            el(boxId).innerHTML +=
+              '<div class="errline">更新失敗，以上係上次成功嘅資料，稍後自動再試。</div>';
+          } else {
+            el(boxId).innerHTML =
+              '<div class="empty">班次暫時載入唔到，請撳「更新」再試。</div>';
+          }
+          done(false);
+        });
+      }
+
+      /* ---------- Fit everything on one screen (iPad) ---------- */
+      /* On tablet/desktop widths, if the content is taller than the
+         viewport (e.g. iPad landscape 1024x768, or less when the Files
+         app toolbar is showing), scale the whole board down just enough
+         to fit, so nothing is cut off and no scrolling is needed.
+         Phones keep normal scrolling. */
+      function fitPage() {
+        var wrap = el("wrap");
+        if (!wrap) { return; }
+        wrap.style.webkitTransform = "";
+        wrap.style.transform = "";
+        wrap.style.width = "";
+        wrap.style.maxWidth = "";
+        document.body.style.overflow = "";
+        document.body.style.height = "";
+        if (window.innerWidth < 760) { return; }
+        var avail = window.innerHeight - 18;
+        var h = wrap.offsetHeight;
+        if (h > avail && h > 0) {
+          var s = avail / h;
+          if (s < 0.55) { s = 0.55; }
+          wrap.style.maxWidth = "none";
+          wrap.style.width = (100 / s) + "%";
+          wrap.style.webkitTransformOrigin = "0 0";
+          wrap.style.transformOrigin = "0 0";
+          wrap.style.webkitTransform = "scale(" + s + ")";
+          wrap.style.transform = "scale(" + s + ")";
+          document.body.style.overflow = "hidden";
+          document.body.style.height = window.innerHeight + "px";
+        }
+      }
+
+      /* ---------- Refresh cycle ---------- */
+      function refreshAll() {
+        if (refreshing) { return; }
+        refreshing = true;
+        el("refreshbtn").innerHTML = "更新中…";
+        var pending = 3;
+        function oneDone() {
+          pending--;
+          if (pending <= 0) {
+            refreshing = false;
+            el("refreshbtn").innerHTML = "↻ 更新";
+            var now = new Date();
+            el("updated").innerHTML = "上次更新 " + pad(now.getHours()) + ":" +
+              pad(now.getMinutes()) + ":" + pad(now.getSeconds()) + " · 每分鐘自動更新";
+            fitPage();
+          }
+        }
+        loadWeather(oneDone);
+        loadTrains("SRL", "trains-srl", oneDone);
+        loadTrains("SOL", "trains-sol", oneDone);
+      }
+
+      el("refreshbtn").onclick = function () { refreshAll(); };
+      window.onresize = function () { fitPage(); };
+      if (window.addEventListener) {
+        window.addEventListener("orientationchange", function () {
+          window.setTimeout(fitPage, 300);
+        }, false);
+      }
+      tickClock();
+      fitPage();
+      window.setInterval(tickClock, 1000);
+      refreshAll();
+      window.setInterval(refreshAll, 60000);
+    </script>
+  </body>
+</html>
