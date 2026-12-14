@@ -1,0 +1,932 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <meta name="apple-mobile-web-app-title" content="屋企看板" />
+    <link rel="icon" href="data:," />
+    <title>屋企看板（HomeView 版）</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body { height: 100%; }
+      body {
+        background: #05080f;
+        color: #f2f6fc;
+        font-family: -apple-system, BlinkMacSystemFont, "PingFang TC", "PingFang HK",
+          "Helvetica Neue", Arial, sans-serif;
+        font-variant-numeric: tabular-nums;
+        -webkit-text-size-adjust: 100%;
+        overflow: hidden;
+      }
+
+      /* Designed for the HomeView 1088×1088 square. The board is as wide as
+         the shorter viewport side, so on the square screen it fills it edge
+         to edge; dvh keeps Safari's toolbar from covering anything. All type
+         scales in vmin so the layout holds at any square size. */
+      .board {
+        position: relative;
+        overflow: hidden;
+        width: min(100vw, 100dvh);
+        height: 100dvh;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 1vmin;
+        padding: 2vmin 2.4vmin
+          max(1.6vmin, env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px));
+        background:
+          radial-gradient(120% 70% at 85% -10%, #16263f 0%, rgba(22,38,63,0) 55%),
+          radial-gradient(100% 60% at 0% 110%, #12202e 0%, rgba(18,32,46,0) 55%),
+          #070d18;
+      }
+      /* Weather background animation sits behind every panel; the panels are
+         translucent so rain / snow shows through them faintly. */
+      #wxcanvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        z-index: 0;
+        pointer-events: none;
+      }
+      .board > section, .board > footer { position: relative; z-index: 1; }
+
+      /* ---------- Top: clock + weather now ---------- */
+      .top {
+        display: flex;
+        align-items: stretch;
+        gap: 2.4vmin;
+        flex: 0 0 auto;
+      }
+      /* Pushed down clear of the device's own status-bar clock, and bigger. */
+      .clockbox { flex: 1 1 auto; min-width: 0; padding-top: 2.8vmin; }
+      .clock {
+        font-size: 13.8vmin;
+        font-weight: 750;
+        line-height: 0.98;
+        letter-spacing: 0;
+        white-space: nowrap;
+      }
+      .clock .sec { font-size: 3.9vmin; font-weight: 400; color: #7e93b3; }
+      .date { font-size: 2.9vmin; color: #b9c9df; margin-top: 0.5vmin; font-weight: 550; }
+
+      .weathernow {
+        flex: 0 0 44%;
+        background: rgba(23, 38, 61, 0.72);
+        border: 1px solid #243650;
+        border-radius: 2.4vmin;
+        padding: 1.4vmin 2vmin;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        min-width: 0;
+      }
+      .wlabel { font-size: 2vmin; color: #8fa6c4; font-weight: 650; letter-spacing: 0.08em; }
+      .wmain { display: flex; align-items: baseline; gap: 1.8vmin; margin-top: 0.4vmin; }
+      .bigtemp { font-size: 7vmin; font-weight: 750; line-height: 1; }
+      .cond { font-size: 3.3vmin; font-weight: 700; line-height: 1.15; }
+      .cond .sym { color: #ffd166; }
+      .wdetail { font-size: 2.4vmin; color: #c3d3e8; margin-top: 0.5vmin; line-height: 1.3; }
+      .wdetail .rain { color: #8ec5ff; font-weight: 650; }
+      .werr { font-size: 3vmin; color: #fca5a5; line-height: 1.35; }
+
+      /* ---------- Weather strip: hourly + daily ---------- */
+      .strip {
+        flex: 1 1 auto;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        background: rgba(17, 28, 46, 0.72);
+        border: 1px solid #22334e;
+        border-radius: 2.4vmin;
+        padding: 1.2vmin 2.2vmin 1vmin;
+        overflow: hidden;
+      }
+      .flabel {
+        flex: 0 0 auto;
+        display: flex; align-items: baseline; gap: 2vmin;
+        font-size: 2.2vmin; color: #8fa6c4; font-weight: 650; letter-spacing: 0.08em;
+      }
+      .flabel .sun { margin-left: auto; letter-spacing: 0; font-weight: 550; color: #b9c9df; white-space: nowrap; }
+      .flabel.daily-label { border-top: 1px solid #243650; padding-top: 1vmin; }
+      .hourly { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; }
+      .wempty { flex: 1 1 auto; text-align: center; font-size: 2.6vmin; color: #b9c9df; line-height: 1.4; }
+      .hour { flex: 1 1 0; text-align: center; min-width: 0; }
+      .hour .ht { font-size: 2.1vmin; color: #8fa6c4; }
+      .hour .hs { font-size: 3vmin; line-height: 1.3; color: #ffd166; }
+      .hour .htemp { font-size: 2.8vmin; font-weight: 700; line-height: 1.15; }
+      .hour .hrain { font-size: 2vmin; color: #8ec5ff; min-height: 1.3em; }
+      .daily { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; }
+      .day { flex: 1 1 0; text-align: center; min-width: 0; }
+      .day .dname { font-size: 2.3vmin; color: #b9c9df; font-weight: 650; }
+      .day .dsym { font-size: 3.2vmin; line-height: 1.3; color: #ffd166; }
+      .day .dcond { font-size: 1.95vmin; color: #c3d3e8; min-height: 1.3em; }
+      .day .dtemp { font-size: 2.6vmin; font-weight: 700; line-height: 1.2; }
+      .day .dtemp .lo { color: #7e93b3; font-weight: 500; }
+      .day .drain { font-size: 2vmin; color: #8ec5ff; min-height: 1.3em; }
+
+      /* ---------- Trains ---------- */
+      .trains {
+        flex: 0 0 auto;
+        display: flex;
+        gap: 2.4vmin;
+      }
+      .station {
+        flex: 1 1 0;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        background: rgba(17, 28, 46, 0.85);
+        border: 1px solid #22334e;
+        border-radius: 2.6vmin;
+        padding: 1.2vmin 2.1vmin 0.9vmin;
+        overflow: hidden;
+      }
+      .station h2 {
+        flex: 0 0 auto;
+        font-size: 2.7vmin;
+        font-weight: 750;
+        line-height: 1.15;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .station h2 .arrow { color: #7e93b3; font-weight: 500; }
+      .station.srl h2 .from { color: #5eead4; }
+      .station.sol h2 .from { color: #fcd34d; }
+      .station .tosub { font-size: 1.9vmin; font-weight: 550; color: #8fa6c4; }
+
+      .next {
+        position: relative;
+        margin-top: 1vmin;
+        border-radius: 2vmin;
+        padding: 1vmin 1.8vmin 0.9vmin;
+        flex: 0 0 auto;
+      }
+      .srl .next { background: rgba(13, 84, 76, 0.45); border: 1px solid rgba(45, 212, 191, 0.45); }
+      .sol .next { background: rgba(92, 64, 10, 0.42); border: 1px solid rgba(251, 191, 36, 0.42); }
+      .next .nlabel { position: absolute; top: 1.1vmin; right: 1.8vmin; font-size: 2vmin; font-weight: 700; letter-spacing: 0.14em; color: #c3d3e8; }
+      .next .nrow { display: flex; align-items: baseline; gap: 1.2vmin; margin-top: 0.2vmin; }
+      .next .ntime { font-size: 6.6vmin; font-weight: 800; line-height: 1.02; }
+      .next .ncount { font-size: 3.4vmin; font-weight: 800; white-space: nowrap; }
+      .srl .ncount { color: #5eead4; }
+      .sol .ncount { color: #fcd34d; }
+      .next .ncount small { font-size: 2.4vmin; font-weight: 650; }
+      .next .nmeta {
+        display: flex; align-items: center; gap: 1.1vmin; flex-wrap: wrap;
+        margin-top: 0.6vmin; font-size: 2.35vmin;
+      }
+      .next .ndest { font-weight: 650; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+      .plat {
+        display: inline-block;
+        background: #e8eef7; color: #0b1524;
+        border-radius: 1vmin;
+        padding: 0.15vmin 1vmin;
+        font-weight: 800;
+        white-space: nowrap;
+      }
+      .plat.tbc { background: #2b3d59; color: #b9c9df; font-weight: 650; }
+      .status { font-weight: 750; white-space: nowrap; }
+      .status.ok { color: #4ade80; }
+      .status.late { color: #fbbf24; }
+      .status.cancel { color: #f87171; }
+
+      .rows { display: flex; flex-direction: column; }
+      .train {
+        display: flex; align-items: center; gap: 1.2vmin;
+        border-top: 1px solid #22334e;
+        padding: 0.6vmin 0 0.2vmin;
+        min-width: 0;
+      }
+      .train .ttime { font-size: 3.3vmin; font-weight: 750; flex: 0 0 auto; }
+      .train .tdest {
+        flex: 1 1 auto; min-width: 0;
+        font-size: 2.3vmin; font-weight: 600; color: #d7e3f2;
+        line-height: 1.18;
+      }
+      .train .tmeta { flex: 0 0 auto; text-align: right; font-size: 2.3vmin; line-height: 1.25; }
+      .train .tcount { color: #8fa6c4; font-size: 2.1vmin; }
+      .reason { font-size: 1.9vmin; color: #fbbf24; line-height: 1.3; padding-bottom: 0.6vmin; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .empty { font-size: 2.9vmin; color: #b9c9df; line-height: 1.45; padding: 3vmin 0; }
+      .empty.err { color: #fca5a5; }
+      .errline { font-size: 2.15vmin; color: #fca5a5; padding-top: 0.8vmin; line-height: 1.35; }
+
+      /* ---------- Footer ---------- */
+      .foot {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        gap: 2vmin;
+      }
+      .foot .note { flex: 1 1 auto; min-width: 0; font-size: 2.05vmin; color: #93a9c6; line-height: 1.32; }
+      .foot .note b { color: #c3d3e8; }
+      .refreshbtn {
+        flex: 0 0 auto;
+        background: #1d4ed8; color: #fff; border: 0;
+        border-radius: 1.8vmin;
+        font: inherit;
+        font-size: 2.7vmin; font-weight: 750;
+        padding: 1.2vmin 2.6vmin;
+        min-height: 44px; min-width: 44px;
+        cursor: pointer;
+        -webkit-appearance: none;
+        touch-action: manipulation;
+      }
+      .refreshbtn:active { background: #1e40af; }
+      .refreshbtn[disabled] { opacity: 0.65; }
+    </style>
+  </head>
+  <body>
+    <main class="board" aria-label="屋企天氣火車看板">
+      <canvas id="wxcanvas" aria-hidden="true"></canvas>
+      <section class="top">
+        <div class="clockbox">
+          <div class="clock"><span id="clock">--:--</span><span class="sec" id="clocksec"></span></div>
+          <div class="date" id="dateline">載入中…</div>
+        </div>
+        <div class="weathernow" id="weathernow">
+          <div class="wlabel">SHIRLEY 天氣</div>
+          <div class="wdetail">載入天氣中…</div>
+        </div>
+      </section>
+
+      <section class="strip" id="strip" aria-label="逐小時及未來幾日天氣">
+        <div class="flabel">逐小時預報</div>
+        <div class="hourly" id="hourly"></div>
+        <div class="flabel daily-label">未來五日<span class="sun" id="sundata"></span></div>
+        <div class="daily" id="daily"></div>
+      </section>
+
+      <section class="trains">
+        <div class="station srl">
+          <h2><span class="from">Shirley</span> <span class="arrow">→</span> Moor Street <span class="tosub">即時班次</span></h2>
+          <div id="trains-srl"><div class="empty">載入班次中…</div></div>
+        </div>
+        <div class="station sol">
+          <h2><span class="from">Solihull</span> <span class="arrow">→</span> Moor Street <span class="tosub">即時班次</span></h2>
+          <div id="trains-sol"><div class="empty">載入班次中…</div></div>
+        </div>
+      </section>
+
+      <footer class="foot">
+        <div class="note">
+          <b>Solihull 冇直達 New Street</b>，Moor Street 落車行 5–8 分鐘到。<br />
+          <span id="updated">每分鐘自動更新</span> · <span id="wakestate">保持長開：申請中…</span><br />
+          Beautiful Trains / National Rail · 天氣 Open-Meteo / MET Norway
+        </div>
+        <button type="button" class="refreshbtn" id="refreshbtn">↻ 立即更新</button>
+      </footer>
+    </main>
+
+    <script>
+      "use strict";
+      var WEEKDAYS = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
+      var lastGoodTrains = {};
+      var trainError = {};
+      var refreshing = false;
+      var lastMinute = -1;
+
+      function pad(n) { return (n < 10 ? "0" : "") + n; }
+      function esc(s) {
+        return String(s == null ? "" : s)
+          .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+      function el(id) { return document.getElementById(id); }
+      function round1(n) { return Math.round(n * 10) / 10; }
+
+      function tickClock() {
+        var now = new Date();
+        el("clock").textContent = pad(now.getHours()) + ":" + pad(now.getMinutes());
+        el("clocksec").textContent = ":" + pad(now.getSeconds());
+        el("dateline").textContent =
+          now.getFullYear() + " 年 " + (now.getMonth() + 1) + " 月 " + now.getDate() + " 日 · " +
+          WEEKDAYS[now.getDay()];
+        /* Keep "幾多分鐘後" honest between the per-minute fetches. */
+        if (now.getMinutes() !== lastMinute) {
+          lastMinute = now.getMinutes();
+          ["trains-srl", "trains-sol"].forEach(function (boxId) {
+            if (lastGoodTrains[boxId]) { renderTrains(boxId); }
+          });
+        }
+      }
+
+      function getJSON(url) {
+        var ctrl = ("AbortController" in window) ? new AbortController() : null;
+        var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 20000) : null;
+        return fetch(url, ctrl ? { signal: ctrl.signal } : undefined)
+          .then(function (r) {
+            if (timer) { clearTimeout(timer); }
+            if (!r.ok) { throw new Error("HTTP " + r.status); }
+            return r.json();
+          })
+          .catch(function (e) {
+            if (timer) { clearTimeout(timer); }
+            throw e;
+          });
+      }
+
+      /* ---------- Weather ---------- */
+      function wmoText(code) {
+        if (code === 0) { return ["晴朗", "☀︎"]; }
+        if (code === 1 || code === 2) { return ["大致天晴", "☀︎"]; }
+        if (code === 3) { return ["多雲", "☁︎"]; }
+        if (code === 45 || code === 48) { return ["有霧", "☁︎"]; }
+        if (code === 51 || code === 53 || code === 55) { return ["毛毛雨", "☂︎"]; }
+        if (code === 56 || code === 57 || code === 66 || code === 67) { return ["凍雨", "☂︎"]; }
+        if (code === 61 || code === 63 || code === 65) { return ["落雨", "☂︎"]; }
+        if (code === 71 || code === 73 || code === 75 || code === 77) { return ["落雪", "❄︎"]; }
+        if (code === 80 || code === 81 || code === 82) { return ["驟雨", "☂︎"]; }
+        if (code === 85 || code === 86) { return ["陣雪", "❄︎"]; }
+        if (code === 95 || code === 96 || code === 99) { return ["雷暴", "⚡︎"]; }
+        return ["天氣", "☁︎"];
+      }
+      function metText(symbol) {
+        var s = String(symbol || "");
+        if (s.indexOf("thunder") >= 0) { return ["雷暴", "⚡︎"]; }
+        if (s.indexOf("snow") >= 0 || s.indexOf("sleet") >= 0) { return ["落雪", "❄︎"]; }
+        if (s.indexOf("rain") >= 0) { return ["落雨", "☂︎"]; }
+        if (s.indexOf("fog") >= 0) { return ["有霧", "☁︎"]; }
+        if (s.indexOf("partlycloudy") >= 0) { return ["間中有陽光", "☀︎"]; }
+        if (s.indexOf("fair") >= 0 || s.indexOf("clearsky") >= 0) { return ["晴朗", "☀︎"]; }
+        return ["多雲", "☁︎"];
+      }
+
+      /* ---------- Weather background animation ----------
+         Kind follows today's weather: rain streaks, drifting snow, thunder
+         rain with occasional flashes, fog banks, slow clouds, or a clear
+         sky (stars at night, soft glow by day). Kept faint so the board
+         stays readable; paused while hidden, still under reduced motion. */
+      var fxKind = "cloudy", fxLevel = 1, fxDay = false;
+      var fxParticles = [], fxFlash = 0, fxNextFlash = 0, fxRunning = false;
+      var fxCanvas = null, fxCtx = null, fxW = 0, fxH = 0;
+      var fxReduced = window.matchMedia &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+      function fxResize() {
+        if (!fxCanvas) { return; }
+        var dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        fxW = fxCanvas.clientWidth; fxH = fxCanvas.clientHeight;
+        fxCanvas.width = Math.round(fxW * dpr);
+        fxCanvas.height = Math.round(fxH * dpr);
+        fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      function fxSeed() {
+        fxParticles = [];
+        var i, n;
+        if (fxKind === "rain" || fxKind === "thunder") {
+          n = 70 + fxLevel * 55;
+          for (i = 0; i < n; i++) {
+            fxParticles.push({ x: Math.random() * (fxW + 120) - 60,
+              y: Math.random() * fxH, len: 12 + Math.random() * 16,
+              sp: 620 + Math.random() * 420, a: 0.10 + Math.random() * 0.22 });
+          }
+        } else if (fxKind === "snow") {
+          n = 60 + fxLevel * 45;
+          for (i = 0; i < n; i++) {
+            fxParticles.push({ x: Math.random() * fxW, y: Math.random() * fxH,
+              r: 1.4 + Math.random() * 3.2, sp: 26 + Math.random() * 44,
+              ph: Math.random() * 6.28, sw: 14 + Math.random() * 30,
+              a: 0.35 + Math.random() * 0.5 });
+          }
+        } else if (fxKind === "fog" || fxKind === "cloudy") {
+          n = fxKind === "fog" ? 7 : 8;
+          for (i = 0; i < n; i++) {
+            fxParticles.push({ x: Math.random() * fxW,
+              y: fxKind === "fog" ? fxH * (0.25 + Math.random() * 0.7)
+                                   : fxH * Math.random() * 0.55,
+              r: fxW * (0.22 + Math.random() * 0.3),
+              sp: (fxKind === "fog" ? 4 : 7) + Math.random() * 8,
+              a: fxKind === "fog" ? 0.05 + Math.random() * 0.05
+                                  : 0.04 + Math.random() * 0.05 });
+          }
+        } else if (fxKind === "clear" && !fxDay) {
+          for (i = 0; i < 90; i++) {
+            fxParticles.push({ x: Math.random() * fxW, y: Math.random() * fxH * 0.85,
+              r: 0.7 + Math.random() * 1.5, ph: Math.random() * 6.28,
+              tw: 0.4 + Math.random() * 1.1 });
+          }
+        }
+      }
+      function fxDraw(now, dt) {
+        fxCtx.clearRect(0, 0, fxW, fxH);
+        var i, p;
+        if (fxKind === "rain" || fxKind === "thunder") {
+          fxCtx.lineWidth = 1.4;
+          fxCtx.lineCap = "round";
+          for (i = 0; i < fxParticles.length; i++) {
+            p = fxParticles[i];
+            p.y += p.sp * dt; p.x += p.sp * 0.16 * dt;
+            if (p.y > fxH + 30) { p.y = -30; p.x = Math.random() * (fxW + 120) - 60; }
+            fxCtx.strokeStyle = "rgba(150,195,245," + p.a + ")";
+            fxCtx.beginPath();
+            fxCtx.moveTo(p.x, p.y);
+            fxCtx.lineTo(p.x - p.len * 0.16, p.y - p.len);
+            fxCtx.stroke();
+          }
+          if (fxKind === "thunder") {
+            if (now > fxNextFlash) {
+              fxFlash = 0.16 + Math.random() * 0.14;
+              fxNextFlash = now + 3500 + Math.random() * 7000;
+            }
+            if (fxFlash > 0.003) {
+              fxCtx.fillStyle = "rgba(210,225,255," + fxFlash + ")";
+              fxCtx.fillRect(0, 0, fxW, fxH);
+              fxFlash *= Math.pow(0.0015, dt);
+            }
+          }
+        } else if (fxKind === "snow") {
+          for (i = 0; i < fxParticles.length; i++) {
+            p = fxParticles[i];
+            p.y += p.sp * dt;
+            p.ph += dt * 0.9;
+            if (p.y > fxH + 8) { p.y = -8; p.x = Math.random() * fxW; }
+            fxCtx.fillStyle = "rgba(240,247,255," + p.a + ")";
+            fxCtx.beginPath();
+            fxCtx.arc(p.x + Math.sin(p.ph) * p.sw * 0.4, p.y, p.r, 0, 6.29);
+            fxCtx.fill();
+          }
+        } else if (fxKind === "fog" || fxKind === "cloudy") {
+          for (i = 0; i < fxParticles.length; i++) {
+            p = fxParticles[i];
+            p.x += p.sp * dt;
+            if (p.x - p.r > fxW) { p.x = -p.r; }
+            var g = fxCtx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r);
+            var rgb = fxKind === "fog" ? "190,205,225" : "150,175,210";
+            g.addColorStop(0, "rgba(" + rgb + "," + p.a + ")");
+            g.addColorStop(1, "rgba(" + rgb + ",0)");
+            fxCtx.fillStyle = g;
+            fxCtx.save();
+            fxCtx.translate(p.x, p.y);
+            fxCtx.scale(1, fxKind === "fog" ? 0.32 : 0.45);
+            fxCtx.beginPath();
+            fxCtx.arc(0, 0, p.r, 0, 6.29);
+            fxCtx.fill();
+            fxCtx.restore();
+          }
+        } else if (fxKind === "clear") {
+          if (fxDay) {
+            var glow = fxCtx.createRadialGradient(
+              fxW * 0.86, -fxH * 0.05, 0, fxW * 0.86, -fxH * 0.05, fxW * 0.75);
+            glow.addColorStop(0, "rgba(255,205,110,0.20)");
+            glow.addColorStop(1, "rgba(255,205,110,0)");
+            fxCtx.fillStyle = glow;
+            fxCtx.fillRect(0, 0, fxW, fxH);
+          } else {
+            for (i = 0; i < fxParticles.length; i++) {
+              p = fxParticles[i];
+              var a = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(now * 0.001 * p.tw + p.ph));
+              fxCtx.fillStyle = "rgba(220,232,255," + a + ")";
+              fxCtx.beginPath();
+              fxCtx.arc(p.x, p.y, p.r, 0, 6.29);
+              fxCtx.fill();
+            }
+          }
+        }
+      }
+      var fxLast = 0;
+      function fxFrame(now) {
+        if (document.hidden) { fxRunning = false; return; }
+        var dt = Math.min((now - fxLast) / 1000 || 0.016, 0.05);
+        fxLast = now;
+        fxDraw(now, dt);
+        requestAnimationFrame(fxFrame);
+      }
+      function fxStart() {
+        if (!fxCanvas || fxRunning || document.hidden) { return; }
+        if (fxReduced) { fxDraw(performance.now(), 0); return; }
+        fxRunning = true;
+        fxLast = performance.now();
+        requestAnimationFrame(fxFrame);
+      }
+      function setWeatherFx(kind, level, isDay) {
+        if (kind === fxKind && level === fxLevel && isDay === fxDay && fxParticles.length) {
+          fxStart();
+          return;
+        }
+        fxKind = kind; fxLevel = level || 1; fxDay = !!isDay;
+        fxNextFlash = performance.now() + 2500;
+        fxSeed();
+        fxStart();
+      }
+      function wmoKind(code) {
+        if (code === 0 || code === 1) { return ["clear", 1]; }
+        if (code === 2 || code === 3) { return ["cloudy", 1]; }
+        if (code === 45 || code === 48) { return ["fog", 1]; }
+        if (code === 51 || code === 53 || code === 56) { return ["rain", 1]; }
+        if (code === 55 || code === 57 || code === 61 || code === 66 || code === 80) { return ["rain", 2]; }
+        if (code === 63 || code === 65 || code === 67 || code === 81 || code === 82) { return ["rain", 3]; }
+        if (code === 71 || code === 77 || code === 85) { return ["snow", 1]; }
+        if (code === 73 || code === 86) { return ["snow", 2]; }
+        if (code === 75) { return ["snow", 3]; }
+        if (code === 95 || code === 96 || code === 99) { return ["thunder", 2]; }
+        return ["cloudy", 1];
+      }
+      function metKind(symbol) {
+        var s = String(symbol || "");
+        if (s.indexOf("thunder") >= 0) { return ["thunder", 2]; }
+        if (s.indexOf("heavysnow") >= 0) { return ["snow", 3]; }
+        if (s.indexOf("snow") >= 0 || s.indexOf("sleet") >= 0) { return ["snow", 2]; }
+        if (s.indexOf("heavyrain") >= 0) { return ["rain", 3]; }
+        if (s.indexOf("rain") >= 0) { return ["rain", 2]; }
+        if (s.indexOf("fog") >= 0) { return ["fog", 1]; }
+        if (s.indexOf("clearsky") >= 0 || s.indexOf("fair") >= 0) { return ["clear", 1]; }
+        return ["cloudy", 1];
+      }
+
+      function renderWeather(w) {
+        if (w.fx) { setWeatherFx(w.fx[0], w.fx[1], w.isDay); }
+        el("weathernow").innerHTML =
+          '<div class="wlabel">SHIRLEY 天氣</div>' +
+          '<div class="wmain"><div class="bigtemp">' + Math.round(w.temp) + '°</div>' +
+          '<div class="cond"><span class="sym">' + esc(w.symbol) + "</span> " + esc(w.cond) + "</div></div>" +
+          '<div class="wdetail">體感' + (w.feelsApprox ? "約 " : " ") + Math.round(w.feels) + "°C · " +
+          '<span class="rain">' + esc(w.rainLine) + "</span></div>" +
+          (w.details ? '<div class="wdetail">' + esc(w.details) + "</div>" : "");
+
+        el("hourly").innerHTML = w.hourly.map(function (h) {
+          return '<div class="hour"><div class="ht">' + esc(h.time) + '</div>' +
+            '<div class="hs">' + esc(h.symbol) + '</div>' +
+            '<div class="htemp">' + Math.round(h.temp) + '°</div>' +
+            '<div class="hrain">' + esc(h.rain) + "</div></div>";
+        }).join("");
+
+        el("daily").innerHTML = w.daily.map(function (d) {
+          return '<div class="day"><div class="dname">' + esc(d.name) + "</div>" +
+            '<div class="dsym">' + esc(d.symbol) + "</div>" +
+            '<div class="dcond">' + esc(d.cond || "") + "</div>" +
+            '<div class="dtemp">' + Math.round(d.hi) + '° <span class="lo">/ ' +
+            Math.round(d.lo) + "°</span></div>" +
+            '<div class="drain">' + esc(d.rain || "") + "</div></div>";
+        }).join("");
+        el("sundata").textContent = w.sunLine || "";
+        el("strip").style.display = "";
+      }
+
+      function renderWeatherError() {
+        el("weathernow").innerHTML =
+          '<div class="wlabel">SHIRLEY 天氣</div>' +
+          '<div class="werr">天氣暫時載入唔到，稍後會自動再試。</div>';
+        el("hourly").innerHTML = '<div class="wempty">預報暫時載入唔到，稍後會自動再試。</div>';
+        el("daily").innerHTML = "";
+        el("sundata").textContent = "";
+        el("strip").style.display = "";
+      }
+
+      function loadWeatherOpenMeteo() {
+        var url = "https://api.open-meteo.com/v1/forecast?latitude=52.41&longitude=-1.85" +
+          "&current=temperature_2m,apparent_temperature,weather_code,is_day,relative_humidity_2m,wind_speed_10m,wind_direction_10m" +
+          "&hourly=temperature_2m,precipitation_probability,weather_code" +
+          "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset" +
+          "&timezone=Europe%2FLondon&forecast_days=5";
+        return getJSON(url).then(function (data) {
+          if (!data || !data.current || !data.hourly || !data.daily) { throw new Error("bad data"); }
+          var now = new Date();
+          var nowKey = now.getFullYear() + "-" + pad(now.getMonth() + 1) + "-" + pad(now.getDate()) +
+            "T" + pad(now.getHours());
+          var idx = 0;
+          for (var i = 0; i < data.hourly.time.length; i++) {
+            if (data.hourly.time[i].substring(0, 13) === nowKey) { idx = i; break; }
+            if (data.hourly.time[i].substring(0, 13) < nowKey) { idx = i; }
+          }
+          var cond = wmoText(data.current.weather_code);
+          var rainNow = data.hourly.precipitation_probability[idx];
+                    var hourly = [];
+          for (var k = idx + 1; k < data.hourly.time.length && hourly.length < 8; k++) {
+            hourly.push({
+              time: data.hourly.time[k].substring(11, 16),
+              symbol: wmoText(data.hourly.weather_code[k])[1],
+              temp: data.hourly.temperature_2m[k],
+              rain: (data.hourly.precipitation_probability[k] == null ? "" :
+                data.hourly.precipitation_probability[k] + "%")
+            });
+          }
+          var daily = [];
+          for (var m = 0; m < data.daily.time.length && daily.length < 5; m++) {
+            var parts = data.daily.time[m].split("-");
+            var dDate = new Date(+parts[0], +parts[1] - 1, +parts[2]);
+            var dc = wmoText(data.daily.weather_code[m]);
+            daily.push({
+              name: m === 0 ? "今日" : (m === 1 ? "聽日" : WEEKDAYS[dDate.getDay()]),
+              symbol: dc[1], cond: dc[0],
+              hi: data.daily.temperature_2m_max[m],
+              lo: data.daily.temperature_2m_min[m],
+              rain: (data.daily.precipitation_probability_max[m] == null ? "" :
+                "雨 " + data.daily.precipitation_probability_max[m] + "%")
+            });
+          }
+          var dirs = ["北", "東北", "東", "東南", "南", "西南", "西", "西北"];
+          var wdir = data.current.wind_direction_10m == null ? "" :
+            dirs[Math.round(data.current.wind_direction_10m / 45) % 8];
+          var sunLine = "";
+          if (data.daily.sunrise && data.daily.sunset) {
+            sunLine = "日出 " + data.daily.sunrise[0].substring(11, 16) +
+              " · 日落 " + data.daily.sunset[0].substring(11, 16);
+            if (data.daily.precipitation_sum && data.daily.precipitation_sum[0] != null) {
+              sunLine += " · 今日雨量 " + round1(data.daily.precipitation_sum[0]) + " mm";
+            }
+          }
+          /* Background follows today: if today brings rain / snow / thunder
+             it shows that even if this minute is dry; otherwise current sky. */
+          var todayFx = wmoKind(data.daily.weather_code[0]);
+          var nowFx = wmoKind(data.current.weather_code);
+          var fx = (todayFx[0] === "rain" || todayFx[0] === "snow" ||
+                    todayFx[0] === "thunder") ? todayFx : nowFx;
+          renderWeather({
+            fx: fx, isDay: data.current.is_day === 1,
+            temp: data.current.temperature_2m,
+            feels: data.current.apparent_temperature,
+            feelsApprox: false,
+            cond: cond[0], symbol: cond[1],
+            rainLine: "降雨機會 " + (rainNow == null ? "—" : rainNow + "%"),
+            details: "濕度 " + Math.round(data.current.relative_humidity_2m) + "% · " +
+              wdir + "風 " + Math.round(data.current.wind_speed_10m) + " km/h",
+            sunLine: sunLine,
+            hourly: hourly, daily: daily
+          });
+        });
+      }
+
+      function loadWeatherMet() {
+        var url = "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=52.41&lon=-1.85";
+        return getJSON(url).then(function (data) {
+          var series = data && data.properties && data.properties.timeseries;
+          if (!series || !series.length) { throw new Error("bad data"); }
+          var first = series[0].data;
+          var det = first.instant.details;
+          var temp = det.air_temperature;
+          /* Apparent temperature (Bureau of Meteorology formula) as feels-like. */
+          var e = (det.relative_humidity / 100) * 6.105 *
+            Math.exp(17.27 * temp / (237.7 + temp));
+          var feels = temp + 0.33 * e - 0.70 * det.wind_speed - 4.0;
+          var symbol = first.next_1_hours ? first.next_1_hours.summary.symbol_code : "";
+          var cond = metText(symbol);
+          var rainAmt = (first.next_1_hours && first.next_1_hours.details) ?
+            first.next_1_hours.details.precipitation_amount : null;
+          var hourly = [];
+          for (var i = 1; i < series.length && hourly.length < 8; i++) {
+            var t = new Date(series[i].time);
+            var hd = series[i].data;
+            var hs = hd.next_1_hours ? hd.next_1_hours.summary.symbol_code : "";
+            var ha = (hd.next_1_hours && hd.next_1_hours.details) ?
+              hd.next_1_hours.details.precipitation_amount : null;
+            hourly.push({
+              time: pad(t.getHours()) + ":00",
+              symbol: metText(hs)[1],
+              temp: hd.instant.details.air_temperature,
+              rain: (ha == null || ha === 0) ? "" : round1(ha) + "mm"
+            });
+          }
+          var byDay = {}, order = [];
+          series.forEach(function (entry) {
+            var dt = new Date(entry.time);
+            var key = dt.getFullYear() + "-" + pad(dt.getMonth() + 1) + "-" + pad(dt.getDate());
+            var tv = entry.data.instant.details.air_temperature;
+            if (!byDay[key]) { byDay[key] = { hi: tv, lo: tv, date: dt, symbol: "" }; order.push(key); }
+            if (tv > byDay[key].hi) { byDay[key].hi = tv; }
+            if (tv < byDay[key].lo) { byDay[key].lo = tv; }
+            if (dt.getHours() >= 11 && dt.getHours() <= 14 && entry.data.next_6_hours) {
+              byDay[key].symbol = entry.data.next_6_hours.summary.symbol_code;
+            }
+          });
+          var daily = order.slice(0, 5).map(function (key, m) {
+            var rec = byDay[key];
+            return {
+              name: m === 0 ? "今日" : (m === 1 ? "聽日" : WEEKDAYS[rec.date.getDay()]),
+              symbol: metText(rec.symbol)[1],
+              cond: rec.symbol ? metText(rec.symbol)[0] : "",
+              hi: rec.hi, lo: rec.lo, rain: ""
+            };
+          });
+          renderWeather({
+            fx: metKind(symbol), isDay: String(symbol).indexOf("_day") >= 0,
+            temp: temp, feels: feels, feelsApprox: true,
+            cond: cond[0], symbol: cond[1],
+            rainLine: "一小時降雨量 " + (rainAmt == null ? "—" : round1(rainAmt) + " mm"),
+            details: "濕度 " + Math.round(det.relative_humidity) + "% · 風速 " +
+              Math.round(det.wind_speed * 3.6) + " km/h",
+            sunLine: "",
+            hourly: hourly, daily: daily
+          });
+        });
+      }
+
+      function loadWeather() {
+        return loadWeatherOpenMeteo()
+          .catch(function () { return loadWeatherMet(); })
+          .then(function () { return true; })
+          .catch(function () { renderWeatherError(); return false; });
+      }
+
+      /* ---------- Trains ---------- */
+      /* Destinations whose trains from Shirley / Solihull call at Birmingham
+         Moor Street. Opposite-direction trains (Stratford, Dorridge,
+         Leamington, London Marylebone, Oxford…) are filtered out. */
+      var VIA_MOOR = ["Moor Street", "Snow Hill", "Kidderminster", "Worcester",
+        "Stourbridge", "Great Malvern"];
+      function goesViaMoor(destination) {
+        return VIA_MOOR.some(function (name) {
+          return String(destination || "").indexOf(name) >= 0;
+        });
+      }
+
+      function minutesUntil(hhmm) {
+        var parts = String(hhmm || "").split(":");
+        if (parts.length !== 2) { return null; }
+        var now = new Date();
+        var diff = (+parts[0] * 60 + +parts[1]) - (now.getHours() * 60 + now.getMinutes());
+        if (diff < -720) { diff += 1440; }
+        return diff;
+      }
+
+      function trainState(d) {
+        var status = String(d.status || "").toLowerCase();
+        var expected = String(d.expected || "");
+        if (status.indexOf("cancel") >= 0 || expected === "Cancelled") {
+          return { kind: "cancel", label: "已取消", countdownTime: null };
+        }
+        if (expected && expected !== "On time") {
+          return { kind: "late", label: "預計" + expected, countdownTime: expected };
+        }
+        if (status.indexOf("delay") >= 0 || status.indexOf("late") >= 0) {
+          return { kind: "late", label: "延誤", countdownTime: d.scheduled };
+        }
+        return { kind: "ok", label: "準時", countdownTime: d.scheduled };
+      }
+
+      function countdownText(state) {
+        if (!state.countdownTime) { return ""; }
+        var mins = minutesUntil(state.countdownTime);
+        if (mins === null) { return ""; }
+        if (mins <= 0) { return "即將開出"; }
+        return mins + " 分鐘後";
+      }
+
+      function platHtml(d) {
+        return d.platform
+          ? '<span class="plat">月台 ' + esc(d.platform) + "</span>"
+          : '<span class="plat tbc">月台待定</span>';
+      }
+
+      function shortDest(destination) {
+        return String(destination || "")
+          .replace("Birmingham Moor Street", "Moor Street")
+          .replace("Worcester Foregate Street", "Worcester Foregate")
+          .replace("Stourbridge Junction", "Stourbridge Jct");
+      }
+
+      function renderTrains(boxId) {
+        var data = lastGoodTrains[boxId];
+        var all = (data && data.departures) ? data.departures : [];
+        var deps = all.filter(function (d) { return goesViaMoor(d.destination); }).slice(0, 3);
+        if (!deps.length) {
+          el(boxId).innerHTML =
+            '<div class="empty">暫時冇經 Moor Street 嘅班次（可能已過尾班車）。</div>' +
+            (trainError[boxId] ? '<div class="errline">更新失敗，稍後自動再試。</div>' : "");
+          return;
+        }
+
+        var first = deps[0];
+        var fs = trainState(first);
+        var fcount = countdownText(fs);
+        var html =
+          '<div class="next">' +
+            '<div class="nlabel">下一班</div>' +
+            '<div class="nrow"><div class="ntime">' + esc(first.scheduled) + "</div>" +
+            (fcount
+              ? '<div class="ncount">' + esc(fcount.replace(" 分鐘後", "")) +
+                (fcount.indexOf("分鐘") >= 0 ? "<small> 分鐘後</small>" : "") + "</div>"
+              : '<div class="ncount"><span class="status cancel">已取消</span></div>') +
+            "</div>" +
+            '<div class="nmeta">' + platHtml(first) +
+              '<span class="status ' + fs.kind + '">' + esc(fs.label) + "</span>" +
+              '<span class="ndest">往 ' + esc(shortDest(first.destination)) + "</span>" +
+            "</div>" +
+          "</div>";
+        var freason = first.cancelReason || first.delayReason;
+        if (freason) { html += '<div class="reason">' + esc(freason) + "</div>"; }
+
+        html += '<div class="rows">';
+        deps.slice(1).forEach(function (d) {
+          var s = trainState(d);
+          var cd = countdownText(s);
+          html += '<div class="train">' +
+            '<div class="ttime">' + esc(d.scheduled) + "</div>" +
+            '<div class="tdest">' + esc(shortDest(d.destination)) + "</div>" +
+            '<div class="tmeta">' + platHtml(d) +
+              ' <span class="status ' + s.kind + '">' + esc(s.label) + "</span>" +
+              (cd ? '<div class="tcount">' + esc(cd) + "</div>" : "") +
+            "</div></div>";
+          var reason = d.cancelReason || d.delayReason;
+          if (reason) { html += '<div class="reason">' + esc(reason) + "</div>"; }
+        });
+        html += "</div>";
+
+        if (trainError[boxId]) {
+          html += '<div class="errline">更新失敗，以上係上次成功嘅資料，稍後自動再試。</div>';
+        } else if (data.stale) {
+          html += '<div class="errline">資料可能稍舊，下一分鐘會再更新。</div>';
+        }
+        /* The station panel is a flex column; let the injected block join it
+           so .rows can stretch to fill the square. */
+        var box = el(boxId);
+        box.style.display = "contents";
+        box.innerHTML = html;
+      }
+
+      function loadTrains(station, boxId) {
+        var url = "https://api.beautifultrains.app/v1/departures?station=" +
+          station + "&limit=20";
+        return getJSON(url)
+          .then(function (data) {
+            lastGoodTrains[boxId] = data;
+            trainError[boxId] = false;
+            renderTrains(boxId);
+            return true;
+          })
+          .catch(function () {
+            trainError[boxId] = true;
+            if (lastGoodTrains[boxId]) {
+              renderTrains(boxId);
+            } else {
+              var box = el(boxId);
+              box.style.display = "";
+              box.innerHTML =
+                '<div class="empty err">班次暫時載入唔到，請撳「立即更新」再試。</div>';
+            }
+            return false;
+          });
+      }
+
+      /* ---------- Refresh cycle ---------- */
+      function refreshAll() {
+        if (refreshing) { return; }
+        refreshing = true;
+        var btn = el("refreshbtn");
+        btn.disabled = true;
+        btn.textContent = "更新中…";
+        Promise.all([
+          loadWeather(),
+          loadTrains("SRL", "trains-srl"),
+          loadTrains("SOL", "trains-sol")
+        ]).then(function (results) {
+          refreshing = false;
+          btn.disabled = false;
+          btn.textContent = "↻ 立即更新";
+          var now = new Date();
+          var stamp = pad(now.getHours()) + ":" + pad(now.getMinutes()) + ":" + pad(now.getSeconds());
+          var okCount = results.filter(Boolean).length;
+          el("updated").textContent =
+            (okCount === 3 ? "上次更新 " + stamp
+              : okCount === 0 ? "更新失敗（" + stamp + "），稍後自動再試"
+              : "部分資料更新失敗（" + stamp + "），稍後自動再試") +
+            " · 每分鐘自動更新";
+        });
+      }
+
+
+      /* ---------- Screen Wake Lock (keep the HomeView display on) ---------- */
+      var wakeLock = null;
+      function setWakeText(text) { el("wakestate").textContent = "保持長開：" + text; }
+      function requestWakeLock() {
+        if (!("wakeLock" in navigator)) { setWakeText("瀏覽器唔支援"); return; }
+        if (wakeLock || document.hidden) { return; }
+        navigator.wakeLock.request("screen").then(function (lock) {
+          wakeLock = lock;
+          setWakeText("已啟用");
+          lock.addEventListener("release", function () {
+            if (wakeLock === lock) { wakeLock = null; }
+            setWakeText("已釋放，稍後再申請");
+            if (!document.hidden) { setTimeout(requestWakeLock, 2000); }
+          });
+        }).catch(function () {
+          wakeLock = null;
+          setWakeText("申請失敗，撳一下畫面再試");
+        });
+      }
+
+      fxCanvas = el("wxcanvas");
+      fxCtx = fxCanvas.getContext("2d");
+      fxResize();
+      fxSeed();
+      fxStart();
+      window.addEventListener("resize", function () { fxResize(); fxSeed(); fxStart(); });
+
+      el("refreshbtn").addEventListener("click", refreshAll);
+      document.addEventListener("visibilitychange", function () {
+        if (!document.hidden) { refreshAll(); requestWakeLock(); fxStart(); }
+      });
+      document.addEventListener("click", requestWakeLock);
+      tickClock();
+      setInterval(tickClock, 1000);
+      requestWakeLock();
+      refreshAll();
+      setInterval(refreshAll, 60000);
+    </script>
+  </body>
+</html>

@@ -19,18 +19,23 @@
         font-family: -apple-system, "Helvetica Neue", "PingFang TC", "PingFang HK", Arial, sans-serif;
         font-size: 18px;
         line-height: 1.3;
-        padding: 10px 14px 8px 14px;
+        padding: 28px 14px 8px 14px;
         -webkit-text-size-adjust: 100%;
+        transition: background-color 2s;
       }
-      .wrap { max-width: 1280px; margin: 0 auto; }
+      #wxbg {
+        position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+        z-index: 0; pointer-events: none;
+      }
+      .wrap { max-width: 1280px; margin: 0 auto; position: relative; z-index: 1; }
 
       /* Header: clock + refresh */
       .head { overflow: hidden; border-bottom: 2px solid #22314d; padding-bottom: 6px; }
       .clockbox { float: left; }
-      .clock { font-size: 58px; font-weight: 700; line-height: 1; letter-spacing: 1px; }
-      .clock .sec { font-size: 24px; font-weight: 400; color: #8fa3bf; }
-      .date { font-size: 20px; color: #b9c7dc; margin-top: 2px; }
-      .headright { float: right; text-align: right; padding-top: 4px; }
+      .clock { font-size: 74px; font-weight: 700; line-height: 1; letter-spacing: 1px; }
+      .clock .sec { font-size: 30px; font-weight: 400; color: #8fa3bf; }
+      .date { font-size: 22px; color: #b9c7dc; margin-top: 2px; }
+      .headright { float: right; text-align: right; padding-top: 16px; }
       .refreshbtn {
         background: #1d4ed8; color: #ffffff; border: 0; border-radius: 10px;
         font-size: 20px; font-weight: 700; padding: 9px 20px; min-height: 44px;
@@ -45,14 +50,14 @@
       .col-trains { float: left; width: 62%; }
       @media (max-width: 759px) {
         .col-weather, .col-trains { float: none; width: 100%; padding-right: 0; }
-        .clock { font-size: 52px; }
-        .clock .sec { font-size: 22px; }
+        .clock { font-size: 56px; }
+        .clock .sec { font-size: 24px; }
         .date { font-size: 18px; }
-        body { padding: 12px 12px 10px 12px; font-size: 17px; }
+        body { padding: 20px 12px 10px 12px; font-size: 17px; }
       }
 
       .panel {
-        background: #111c30; border: 1px solid #22314d; border-radius: 14px;
+        background: rgba(17, 28, 48, 0.82); border: 1px solid #22314d; border-radius: 14px;
         padding: 10px 14px; margin-bottom: 8px;
       }
       .panel h2 { margin: 0 0 6px 0; font-size: 22px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -108,6 +113,7 @@
     </style>
   </head>
   <body>
+    <canvas id="wxbg"></canvas>
     <div class="wrap" id="wrap">
       <div class="head">
         <div class="clockbox">
@@ -251,7 +257,7 @@
 
       function loadWeatherOpenMeteo(done) {
         var url = "https://api.open-meteo.com/v1/forecast?latitude=52.41&longitude=-1.85" +
-          "&current=temperature_2m,apparent_temperature,weather_code" +
+          "&current=temperature_2m,apparent_temperature,weather_code,is_day" +
           "&hourly=temperature_2m,precipitation_probability,weather_code" +
           "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
           "&timezone=Europe%2FLondon&forecast_days=5";
@@ -302,6 +308,9 @@
               (rainToday == null ? "" : " · 今日最高 " + rainToday + "%"),
             hourly: hourly, daily: daily
           });
+          var fx = wmoFx(data.current.weather_code);
+          setWeatherFx(fx.type, fx.intensity,
+            data.current.is_day == null ? null : data.current.is_day === 1);
           done(true);
         }, function () { done(false); });
       }
@@ -370,6 +379,8 @@
               " · 濕度 " + Math.round(det.relative_humidity) + "%",
             hourly: hourly, daily: daily
           });
+          var mfx = metFx(symbol);
+          setWeatherFx(mfx.type, mfx.intensity, mfx.isDay);
           done(true);
         }, function () { done(false); });
       }
@@ -486,6 +497,326 @@
         });
       }
 
+      /* ---------- Weather background animation ---------- */
+      /* Canvas behind the board; the effect follows current conditions:
+         rain / drizzle / thunder (with lightning flashes), snow, fog,
+         drifting cloud, clear sky (sun glow by day, stars by night). */
+      var fxCanvas = el("wxbg");
+      var fxCtx = fxCanvas && fxCanvas.getContext ? fxCanvas.getContext("2d") : null;
+      var fxType = "none", fxIntensity = 1, fxIsDay = true;
+      var fxParts = [], fxRunning = false, fxLastT = 0, fxClock = 0;
+      var fxFlash = 0, fxNextFlash = 0, fxShoot = null, fxNextShoot = 0;
+      var cloudSprite = null, glowSprite = null;
+      var fxReduced = !!(window.matchMedia &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+      var fxRAF = window.requestAnimationFrame ?
+        function (cb) { return window.requestAnimationFrame(cb); } :
+        function (cb) { return window.setTimeout(function () { cb(new Date().getTime()); }, 33); };
+      var fxCancel = window.cancelAnimationFrame ?
+        function (id) { window.cancelAnimationFrame(id); } :
+        function (id) { window.clearTimeout(id); };
+      var fxRafId = null;
+
+      function fxResize() {
+        if (!fxCanvas) { return; }
+        fxCanvas.width = window.innerWidth;
+        fxCanvas.height = window.innerHeight;
+        if (fxType !== "none") {
+          fxInit();
+          if (fxReduced) { fxDraw(0, fxClock); }
+        }
+      }
+
+      function wmoFx(code) {
+        if (code === 0 || code === 1) { return { type: "clear", intensity: 1 }; }
+        if (code === 2 || code === 3) { return { type: "cloud", intensity: code === 3 ? 1.3 : 0.8 }; }
+        if (code === 45 || code === 48) { return { type: "fog", intensity: 1 }; }
+        if (code === 51 || code === 53 || code === 55 || code === 56 || code === 57) {
+          return { type: "rain", intensity: 0.45 };
+        }
+        if (code === 61 || code === 80) { return { type: "rain", intensity: 0.8 }; }
+        if (code === 63 || code === 66 || code === 67 || code === 81) { return { type: "rain", intensity: 1.1 }; }
+        if (code === 65 || code === 82) { return { type: "rain", intensity: 1.5 }; }
+        if (code === 71 || code === 77 || code === 85) { return { type: "snow", intensity: 0.8 }; }
+        if (code === 73) { return { type: "snow", intensity: 1.1 }; }
+        if (code === 75 || code === 86) { return { type: "snow", intensity: 1.5 }; }
+        if (code === 95 || code === 96 || code === 99) { return { type: "thunder", intensity: 1.3 }; }
+        return { type: "cloud", intensity: 1 };
+      }
+
+      function metFx(symbol) {
+        var s = String(symbol || "");
+        var isDay = null;
+        if (s.indexOf("_day") >= 0) { isDay = true; }
+        if (s.indexOf("_night") >= 0) { isDay = false; }
+        if (s.indexOf("thunder") >= 0) { return { type: "thunder", intensity: 1.3, isDay: isDay }; }
+        if (s.indexOf("snow") >= 0 || s.indexOf("sleet") >= 0) {
+          return { type: "snow", intensity: s.indexOf("heavy") >= 0 ? 1.5 : 1, isDay: isDay };
+        }
+        if (s.indexOf("rain") >= 0) {
+          var inten = 1;
+          if (s.indexOf("light") >= 0) { inten = 0.55; }
+          if (s.indexOf("heavy") >= 0) { inten = 1.5; }
+          return { type: "rain", intensity: inten, isDay: isDay };
+        }
+        if (s.indexOf("fog") >= 0) { return { type: "fog", intensity: 1, isDay: isDay }; }
+        if (s.indexOf("clearsky") >= 0 || s.indexOf("fair") >= 0) {
+          return { type: "clear", intensity: 1, isDay: isDay };
+        }
+        return { type: "cloud", intensity: 1, isDay: isDay };
+      }
+
+      function makeCloudSprite() {
+        var c = document.createElement("canvas");
+        c.width = 360; c.height = 200;
+        var g = c.getContext("2d");
+        var blobs = [[180,110,95],[110,125,65],[250,125,70],[150,90,60],
+                     [215,88,55],[80,140,45],[285,140,48]];
+        for (var i = 0; i < blobs.length; i++) {
+          var b = blobs[i];
+          var grad = g.createRadialGradient(b[0], b[1], 0, b[0], b[1], b[2]);
+          grad.addColorStop(0, "rgba(190,205,230,0.55)");
+          grad.addColorStop(1, "rgba(190,205,230,0)");
+          g.fillStyle = grad;
+          g.fillRect(b[0] - b[2], b[1] - b[2], b[2] * 2, b[2] * 2);
+        }
+        return c;
+      }
+
+      function makeGlowSprite() {
+        var c = document.createElement("canvas");
+        c.width = 520; c.height = 520;
+        var g = c.getContext("2d");
+        var grad = g.createRadialGradient(260, 260, 0, 260, 260, 260);
+        grad.addColorStop(0, "rgba(255,214,140,0.85)");
+        grad.addColorStop(0.25, "rgba(255,190,110,0.38)");
+        grad.addColorStop(1, "rgba(255,180,100,0)");
+        g.fillStyle = grad;
+        g.fillRect(0, 0, 520, 520);
+        return c;
+      }
+
+      function fxInit() {
+        fxParts = [];
+        if (!fxCanvas) { return; }
+        var w = fxCanvas.width, h = fxCanvas.height, i, n;
+        if (fxType === "rain" || fxType === "thunder") {
+          n = Math.round(85 * fxIntensity);
+          for (i = 0; i < n; i++) {
+            fxParts.push({
+              x: Math.random() * (w + 120) - 60, y: Math.random() * h,
+              len: 11 + Math.random() * 16 * fxIntensity,
+              speed: (480 + Math.random() * 420) * (0.65 + 0.35 * fxIntensity),
+              alpha: 0.13 + Math.random() * 0.32
+            });
+          }
+        } else if (fxType === "snow") {
+          n = Math.round(80 * fxIntensity);
+          for (i = 0; i < n; i++) {
+            fxParts.push({
+              x: Math.random() * w, y: Math.random() * h,
+              r: 1.2 + Math.random() * 2.6,
+              speed: 26 + Math.random() * 52,
+              sway: 10 + Math.random() * 22,
+              phase: Math.random() * 6.283,
+              alpha: 0.35 + Math.random() * 0.55
+            });
+          }
+        } else if (fxType === "cloud" || fxType === "fog") {
+          if (!cloudSprite) { cloudSprite = makeCloudSprite(); }
+          n = fxType === "fog" ? 6 : Math.round(7 * fxIntensity);
+          for (i = 0; i < n; i++) {
+            var cw = fxType === "fog" ? 680 + Math.random() * 460
+                                      : 320 + Math.random() * 340;
+            fxParts.push({
+              x: Math.random() * (w + cw) - cw,
+              y: fxType === "fog" ? Math.random() * h - 60
+                                  : Math.random() * h * 0.72 - 70,
+              w: cw, h: cw * (fxType === "fog" ? 0.24 : 0.55),
+              speed: (fxType === "fog" ? 9 : 6) + Math.random() * 11,
+              alpha: fxType === "fog" ? 0.12 + Math.random() * 0.12
+                                      : 0.16 + Math.random() * 0.16
+            });
+          }
+        } else if (fxType === "clear" && fxIsDay) {
+          if (!glowSprite) { glowSprite = makeGlowSprite(); }
+          for (i = 0; i < 26; i++) {
+            fxParts.push({
+              x: Math.random() * w, y: Math.random() * h,
+              r: 1 + Math.random() * 2.2,
+              speed: 7 + Math.random() * 14,
+              phase: Math.random() * 6.283,
+              alpha: 0.16 + Math.random() * 0.3
+            });
+          }
+        } else if (fxType === "clear") {
+          for (i = 0; i < 120; i++) {
+            fxParts.push({
+              x: Math.random() * w, y: Math.random() * h,
+              r: 0.6 + Math.random() * 1.3,
+              phase: Math.random() * 6.283,
+              tw: 0.6 + Math.random() * 1.8,
+              alpha: 0.3 + Math.random() * 0.6
+            });
+          }
+        }
+      }
+
+      function fxDraw(dt, now) {
+        if (!fxCtx) { return; }
+        var w = fxCanvas.width, h = fxCanvas.height, i, p;
+        fxCtx.clearRect(0, 0, w, h);
+        if (fxType === "rain" || fxType === "thunder") {
+          fxCtx.lineWidth = 1.4;
+          fxCtx.lineCap = "round";
+          for (i = 0; i < fxParts.length; i++) {
+            p = fxParts[i];
+            p.y += p.speed * dt;
+            p.x -= p.speed * 0.16 * dt;
+            if (p.y - p.len > h) { p.y = -p.len; p.x = Math.random() * (w + 120); }
+            if (p.x < -30) { p.x += w + 60; }
+            fxCtx.strokeStyle = "rgba(155,195,245," + p.alpha + ")";
+            fxCtx.beginPath();
+            fxCtx.moveTo(p.x, p.y);
+            fxCtx.lineTo(p.x + p.len * 0.16, p.y - p.len);
+            fxCtx.stroke();
+          }
+          if (fxType === "thunder" && dt > 0) {
+            if (now > fxNextFlash) {
+              fxFlash = 1;
+              fxNextFlash = now + 3500 + Math.random() * 6000;
+            }
+            if (fxFlash > 0.02) {
+              fxCtx.fillStyle = "rgba(205,225,255," +
+                (0.15 * fxFlash * (0.55 + 0.45 * Math.random())) + ")";
+              fxCtx.fillRect(0, 0, w, h);
+              fxFlash *= Math.pow(0.02, dt);
+            }
+          }
+        } else if (fxType === "snow") {
+          for (i = 0; i < fxParts.length; i++) {
+            p = fxParts[i];
+            p.phase += dt * 0.9;
+            p.y += p.speed * dt;
+            p.x += Math.sin(p.phase) * p.sway * dt;
+            if (p.y - p.r > h) { p.y = -p.r; p.x = Math.random() * w; }
+            if (p.x < -10) { p.x += w + 20; }
+            if (p.x > w + 10) { p.x -= w + 20; }
+            fxCtx.fillStyle = "rgba(255,255,255," + p.alpha + ")";
+            fxCtx.beginPath();
+            fxCtx.arc(p.x, p.y, p.r, 0, 6.283);
+            fxCtx.fill();
+          }
+        } else if (fxType === "cloud" || fxType === "fog") {
+          for (i = 0; i < fxParts.length; i++) {
+            p = fxParts[i];
+            p.x += p.speed * dt;
+            if (p.x > w + 40) { p.x = -p.w - 40; }
+            fxCtx.globalAlpha = p.alpha;
+            fxCtx.drawImage(cloudSprite, p.x, p.y, p.w, p.h);
+          }
+          fxCtx.globalAlpha = 1;
+        } else if (fxType === "clear" && fxIsDay) {
+          fxCtx.globalAlpha = 0.82 + 0.10 * Math.sin(now / 2600);
+          fxCtx.drawImage(glowSprite, w - 430, -300, 620, 620);
+          fxCtx.globalAlpha = 1;
+          for (i = 0; i < fxParts.length; i++) {
+            p = fxParts[i];
+            p.phase += dt * 0.7;
+            p.y -= p.speed * dt;
+            p.x += Math.sin(p.phase) * 9 * dt;
+            if (p.y < -6) { p.y = h + 6; p.x = Math.random() * w; }
+            fxCtx.fillStyle = "rgba(255,224,168," + p.alpha + ")";
+            fxCtx.beginPath();
+            fxCtx.arc(p.x, p.y, p.r, 0, 6.283);
+            fxCtx.fill();
+          }
+        } else if (fxType === "clear") {
+          for (i = 0; i < fxParts.length; i++) {
+            p = fxParts[i];
+            var a = p.alpha * (0.55 + 0.45 * Math.sin(now / 1000 * p.tw + p.phase));
+            fxCtx.fillStyle = "rgba(226,238,255," + a + ")";
+            fxCtx.beginPath();
+            fxCtx.arc(p.x, p.y, p.r, 0, 6.283);
+            fxCtx.fill();
+          }
+          if (dt > 0 && !fxShoot && now > fxNextShoot) {
+            fxShoot = {
+              x: w * (0.25 + Math.random() * 0.65), y: h * Math.random() * 0.3,
+              vx: -(420 + Math.random() * 260), vy: 200 + Math.random() * 120,
+              life: 0
+            };
+            fxNextShoot = now + 6000 + Math.random() * 9000;
+          }
+          if (fxShoot) {
+            fxShoot.life += dt;
+            fxShoot.x += fxShoot.vx * dt;
+            fxShoot.y += fxShoot.vy * dt;
+            var sa = Math.max(0, 0.85 - fxShoot.life * 1.1);
+            if (sa <= 0) { fxShoot = null; }
+            else {
+              fxCtx.strokeStyle = "rgba(230,242,255," + sa + ")";
+              fxCtx.lineWidth = 2;
+              fxCtx.lineCap = "round";
+              fxCtx.beginPath();
+              fxCtx.moveTo(fxShoot.x, fxShoot.y);
+              fxCtx.lineTo(fxShoot.x - fxShoot.vx * 0.14,
+                           fxShoot.y - fxShoot.vy * 0.14);
+              fxCtx.stroke();
+            }
+          }
+        }
+      }
+
+      function fxFrame(t) {
+        if (!fxRunning) { return; }
+        var dt = fxLastT ? Math.min(0.05, (t - fxLastT) / 1000) : 0.016;
+        fxLastT = t;
+        fxClock += dt * 1000;
+        fxDraw(dt, fxClock);
+        fxRafId = fxRAF(fxFrame);
+      }
+      function fxStart() {
+        if (fxRunning || fxReduced || !fxCtx || fxType === "none") { return; }
+        fxRunning = true;
+        fxLastT = 0;
+        fxRafId = fxRAF(fxFrame);
+      }
+      function fxStop() {
+        fxRunning = false;
+        if (fxRafId !== null) { fxCancel(fxRafId); fxRafId = null; }
+      }
+      function setWeatherFx(type, intensity, isDay) {
+        if (!fxCtx) { return; }
+        if (isDay === null || isDay === undefined) {
+          var hr = new Date().getHours();
+          isDay = hr >= 7 && hr < 19;
+        }
+        var bg = "#0b1220";
+        if (type === "rain" || type === "thunder") { bg = "#0a101d"; }
+        else if (type === "snow") { bg = "#0d1626"; }
+        else if (type === "clear" && isDay) { bg = "#0e2242"; }
+        else if (type === "fog") { bg = "#101a2a"; }
+        document.body.style.backgroundColor = bg;
+        document.documentElement.style.backgroundColor = bg;
+        if (type === fxType && intensity === fxIntensity && isDay === fxIsDay) {
+          fxStart();
+          return;
+        }
+        fxType = type; fxIntensity = intensity; fxIsDay = isDay;
+        fxFlash = 0; fxShoot = null;
+        fxNextFlash = fxClock + 2500;
+        fxNextShoot = fxClock + 4000;
+        fxInit();
+        if (fxReduced) { fxDraw(0, fxClock); }
+        else { fxStart(); }
+      }
+      if (document.addEventListener) {
+        document.addEventListener("visibilitychange", function () {
+          if (document.hidden) { fxStop(); } else { fxStart(); }
+        }, false);
+      }
+
       /* ---------- Fit everything on one screen (iPad) ---------- */
       /* On tablet/desktop widths, if the content is taller than the
          viewport (e.g. iPad landscape 1024x768, or less when the Files
@@ -502,7 +833,7 @@
         document.body.style.overflow = "";
         document.body.style.height = "";
         if (window.innerWidth < 760) { return; }
-        var avail = window.innerHeight - 18;
+        var avail = window.innerHeight - 38;
         var h = wrap.offsetHeight;
         if (h > avail && h > 0) {
           var s = avail / h;
@@ -541,13 +872,14 @@
       }
 
       el("refreshbtn").onclick = function () { refreshAll(); };
-      window.onresize = function () { fitPage(); };
+      window.onresize = function () { fxResize(); fitPage(); };
       if (window.addEventListener) {
         window.addEventListener("orientationchange", function () {
-          window.setTimeout(fitPage, 300);
+          window.setTimeout(function () { fxResize(); fitPage(); }, 300);
         }, false);
       }
       tickClock();
+      fxResize();
       fitPage();
       window.setInterval(tickClock, 1000);
       refreshAll();
