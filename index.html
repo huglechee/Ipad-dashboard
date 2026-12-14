@@ -105,6 +105,14 @@
       .errline { color: #f87171; font-size: 15px; margin-top: 4px; }
       .note { color: #cfe3ff; font-size: 15px; margin-top: 4px; }
 
+      /* Weather man (animation only, fills the whole card) */
+      .panel.manpanel { padding: 0; overflow: hidden; }
+      #mancanvas {
+        display: block; width: 100%; height: auto;
+        background: #7fb2d9;
+        cursor: pointer; -webkit-tap-highlight-color: transparent;
+      }
+
       .foot {
         border-top: 2px solid #22314d; padding-top: 6px; margin-top: 0;
         color: #8fa3bf; font-size: 13px; line-height: 1.4;
@@ -131,6 +139,11 @@
           <div class="panel">
             <h2>Shirley 天氣</h2>
             <div id="weather"><div class="loading">載入天氣中…</div></div>
+          </div>
+          <div class="panel manpanel">
+            <canvas id="mancanvas" width="640" height="360" role="img"
+              title="撳吓逐個預覽唔同天氣場境"
+              aria-label="天氣先生動畫，撳吓逐個預覽唔同天氣場境"></canvas>
           </div>
         </div>
 
@@ -257,7 +270,7 @@
 
       function loadWeatherOpenMeteo(done) {
         var url = "https://api.open-meteo.com/v1/forecast?latitude=52.41&longitude=-1.85" +
-          "&current=temperature_2m,apparent_temperature,weather_code,is_day" +
+          "&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m" +
           "&hourly=temperature_2m,precipitation_probability,weather_code" +
           "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
           "&timezone=Europe%2FLondon&forecast_days=5";
@@ -311,6 +324,14 @@
           var fx = wmoFx(data.current.weather_code);
           setWeatherFx(fx.type, fx.intensity,
             data.current.is_day == null ? null : data.current.is_day === 1);
+          setWeatherMan(wmoScene(data.current.weather_code,
+              data.current.is_day == null ? null : data.current.is_day === 1),
+            data.current.is_day == null ? null : data.current.is_day === 1, {
+              temp: data.current.temperature_2m,
+              wind: data.current.wind_speed_10m,
+              rainProb: rainNow,
+              intensity: fx.intensity
+            });
           done(true);
         }, function () { done(false); });
       }
@@ -381,6 +402,12 @@
           });
           var mfx = metFx(symbol);
           setWeatherFx(mfx.type, mfx.intensity, mfx.isDay);
+          setWeatherMan(metScene(symbol), mfx.isDay, {
+            temp: temp,
+            wind: det.wind_speed == null ? null : det.wind_speed * 3.6,
+            rainProb: null,
+            intensity: mfx.intensity
+          });
           done(true);
         }, function () { done(false); });
       }
@@ -817,6 +844,2031 @@
         }, false);
       }
 
+      /* ---------- Weather man (original 90s TV-style animation) ---------- */
+      /* A hand-drawn canvas character in an orange suit in front of a
+         city skyline. The scene follows Shirley's current weather,
+         checked every minute with the rest of the board: sun, heat,
+         cloud, drizzle, rain (a cloud chases him), thunder, wind,
+         cold, fog, snow and night. Temperature and wind speed pick
+         the heat / cold / wind scenes automatically. ES5, throttled
+         to about 30fps, pauses when the page is hidden. */
+      var manCanvas = el("mancanvas");
+      var manCtx = manCanvas && manCanvas.getContext ? manCanvas.getContext("2d") : null;
+      var manScene = "cloud", manIsDay = true;
+      /* Preview: tapping the animation steps through every scene in
+         turn (then back to following Shirley's weather), with the
+         scene name in the corner so each one can be talked about. */
+      var manAutoScene = "cloud", manAutoIsDay = true, manPreviewIdx = -1;
+      var MAN_PREVIEW = ["sun", "hot", "cloud", "overcast", "drizzle",
+        "rain", "heavyrain", "thunder", "wind", "cold", "fog",
+        "snow", "heavysnow", "night"];
+      var manInfo = { temp: null, wind: null, rainProb: null, intensity: 1 };
+      var manLastDraw = 0, manStarted = false;
+      var MAN_OUTLINE = "#23202b";
+      var MAN_HAIR = "#8a3a1c"; /* reddish-brown hair */
+      var MAN_HAIR_HI = "#c05a2c";
+      var manStars = [], manDrops = [], manFlakes = [], manBuildings = [], manBuildingsFar = [];
+      (function () {
+        var seed = 987654321, i;
+        function rnd() { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; }
+        for (i = 0; i < 80; i++) {
+          manStars.push({ x: rnd() * 640, y: rnd() * 230, r: 0.8 + rnd() * 1.6,
+                          p: rnd() * 6.283 });
+        }
+        for (i = 0; i < 90; i++) {
+          manDrops.push({ x: rnd() * 680 - 20, y: rnd() * 380,
+                          s: 340 + rnd() * 320, l: 12 + rnd() * 16 });
+        }
+        for (i = 0; i < 80; i++) {
+          manFlakes.push({ x: rnd() * 640, y: rnd() * 380, r: 1.6 + rnd() * 3,
+                           s: 26 + rnd() * 46, p: rnd() * 6.283 });
+        }
+        var bx = -6, bw, bh;
+        while (bx < 656) {
+          bw = 19 + rnd() * 30;
+          bh = 78 + rnd() * 128;
+          manBuildings.push({ x: bx, w: bw, h: bh, seed: rnd() });
+          bx += bw + 1 + rnd() * 4;
+        }
+        bx = -12;
+        while (bx < 660) {
+          bw = 26 + rnd() * 40;
+          bh = 62 + rnd() * 104;
+          manBuildingsFar.push({ x: bx, w: bw, h: bh, seed: rnd() });
+          bx += bw + 2 + rnd() * 6;
+        }
+      })();
+
+      function wmoScene(code, isDay) {
+        if (code === 0 || code === 1) { return isDay === false ? "night" : "sun"; }
+        if (code === 2) { return "cloud"; }
+        if (code === 3) { return "overcast"; }
+        if (code === 45 || code === 48) { return "fog"; }
+        if (code === 51 || code === 53 || code === 55 || code === 56 || code === 57) {
+          return "drizzle";
+        }
+        if (code === 75 || code === 86) { return "heavysnow"; }
+        if (code === 71 || code === 73 || code === 77 || code === 85) { return "snow"; }
+        if (code === 95 || code === 96 || code === 99) { return "thunder"; }
+        if (code === 65 || code === 82) { return "heavyrain"; }
+        return "rain";
+      }
+      function metScene(symbol) {
+        var s = String(symbol || "");
+        var night = s.indexOf("_night") >= 0;
+        if (s.indexOf("thunder") >= 0) { return "thunder"; }
+        if (s.indexOf("heavysnow") >= 0) { return "heavysnow"; }
+        if (s.indexOf("snow") >= 0 || s.indexOf("sleet") >= 0) { return "snow"; }
+        if (s.indexOf("fog") >= 0) { return "fog"; }
+        if (s.indexOf("heavyrain") >= 0) { return "heavyrain"; }
+        if (s.indexOf("lightrain") >= 0) { return "drizzle"; }
+        if (s.indexOf("rain") >= 0) { return "rain"; }
+        if (s.indexOf("clearsky") >= 0 || s.indexOf("fair") >= 0) {
+          return night ? "night" : "sun";
+        }
+        if (s.indexOf("partlycloudy") >= 0) { return "cloud"; }
+        return "overcast";
+      }
+
+      var MAN_LABELS = {
+        sun: "晴天", hot: "酷熱", cloud: "多雲", overcast: "陰天",
+        drizzle: "毛毛雨", rain: "落雨", heavyrain: "大雨",
+        thunder: "雷暴", wind: "大風", cold: "寒冷",
+        fog: "大霧", snow: "落雪", heavysnow: "落大雪", night: "夜晚"
+      };
+      function manTip(scene, info) {
+        var t = info.temp, w = info.wind;
+        if (scene === "hot") { return "酷熱呀，飲多啲水，唔好曬太耐"; }
+        if (scene === "wind") {
+          return (w == null ? "大風呀" : "風速約 " + Math.round(w) + " km/h，大風呀") +
+            "，揸實啲嘢";
+        }
+        if (scene === "cold") {
+          return (t == null ? "凍呀" : "得 " + Math.round(t) + "°C，凍呀") +
+            "，著多件衫保暖";
+        }
+        if (scene === "sun") {
+          if (t != null && t >= 24) { return "陽光普照，記得搽防曬同飲水"; }
+          return "天清氣朗，出門享受吓啦";
+        }
+        if (scene === "cloud") {
+          if (info.rainProb != null && info.rainProb >= 50) {
+            return "雲層厚咗，出門帶把遮穩陣";
+          }
+          return "多雲天氣，著衫唔好太薄";
+        }
+        if (scene === "overcast") {
+          if (info.rainProb != null && info.rainProb >= 50) {
+            return "天陰陰，隨時落雨，帶把遮啦";
+          }
+          return "陰天冇太陽，著衫唔好太薄";
+        }
+        if (scene === "drizzle") { return "毛毛雨，帶把遮出門啦"; }
+        if (scene === "heavyrain") { return "落大雨呀，小心水浸同地滑"; }
+        if (scene === "heavysnow") { return "落大雪，雪厚路滑，唔好揸車啦"; }
+        if (scene === "rain") {
+          if (w != null && w >= 28) { return "風大雨大，把遮要揸實呀"; }
+          if (info.intensity >= 1.4) { return "雨勢幾大，出門小心地滑"; }
+          return "落雨喇，出門記得帶遮";
+        }
+        if (scene === "thunder") { return "行雷閃電，留喺室內安全啲"; }
+        if (scene === "fog") { return "大霧呀，能見度好低，揸車要小心"; }
+        if (scene === "snow") { return "落雪喇，著厚啲，路面小心滑"; }
+        if (scene === "night") {
+          var hr = new Date().getHours();
+          if (hr >= 23 || hr < 6) { return "夜深喇，早啲休息啦"; }
+          return "夜空清朗，抬頭睇吓星啦";
+        }
+        return "留意天氣變化啦";
+      }
+
+      function setWeatherMan(baseScene, isDay, info) {
+        if (isDay === null || isDay === undefined) {
+          var hr = new Date().getHours();
+          isDay = hr >= 7 && hr < 19;
+        }
+        manInfo = info || manInfo;
+        var scene = baseScene;
+        if (scene === "sun" || scene === "cloud" || scene === "overcast") {
+          if (manInfo.temp != null && manInfo.temp >= 28) { scene = "hot"; }
+          else if (manInfo.wind != null && manInfo.wind >= 38) { scene = "wind"; }
+          else if (manInfo.temp != null && manInfo.temp <= 4) { scene = "cold"; }
+        } else if (scene === "night" && manInfo.temp != null && manInfo.temp <= 1) {
+          scene = "cold";
+        }
+        manAutoScene = scene;
+        manAutoIsDay = isDay;
+        /* day/night always follows Shirley, even while previewing
+           a scene, so the preview shows tonight's/today's version */
+        manIsDay = isDay;
+        if (manPreviewIdx < 0) {
+          manScene = scene;
+          manIsDay = isDay;
+          var tip = manTip(scene, manInfo);
+          if (manCanvas) {
+            manCanvas.setAttribute("aria-label",
+              "天氣先生：" + (MAN_LABELS[scene] || "") + "。" + tip +
+              "。撳動畫可逐個預覽場境");
+          }
+        }
+        if (fxReduced) { drawManScene(1.2); }
+      }
+
+      /* ----- small drawing helpers ----- */
+      function mCirc(g, x, y, r, fill, stroke) {
+        g.beginPath(); g.arc(x, y, r, 0, 6.283);
+        if (fill) { g.fillStyle = fill; g.fill(); }
+        if (stroke) { g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3.5; g.stroke(); }
+      }
+      function mEll(g, x, y, rx, ry, fill, stroke) {
+        g.save(); g.translate(x, y); g.scale(rx, ry);
+        g.beginPath(); g.arc(0, 0, 1, 0, 6.283); g.restore();
+        if (fill) { g.fillStyle = fill; g.fill(); }
+        if (stroke) { g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3.5; g.stroke(); }
+      }
+      function mLine(g, x1, y1, x2, y2, color, width) {
+        g.strokeStyle = color; g.lineWidth = width; g.lineCap = "round";
+        g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+      }
+      function mRR(g, x, y, w, h, r) {
+        g.beginPath();
+        g.moveTo(x + r, y);
+        g.lineTo(x + w - r, y); g.quadraticCurveTo(x + w, y, x + w, y + r);
+        g.lineTo(x + w, y + h - r); g.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        g.lineTo(x + r, y + h); g.quadraticCurveTo(x, y + h, x, y + h - r);
+        g.lineTo(x, y + r); g.quadraticCurveTo(x, y, x + r, y);
+        g.closePath();
+      }
+      function mCloud(g, x, y, w, h, fill) {
+        g.beginPath();
+        g.moveTo(x - w * 0.5, y + h * 0.34);
+        g.quadraticCurveTo(x - w * 0.58, y - h * 0.3, x - w * 0.28, y - h * 0.26);
+        g.quadraticCurveTo(x - w * 0.22, y - h * 0.72, x + w * 0.02, y - h * 0.6);
+        g.quadraticCurveTo(x + w * 0.3, y - h * 0.8, x + w * 0.4, y - h * 0.28);
+        g.quadraticCurveTo(x + w * 0.6, y - h * 0.2, x + w * 0.5, y + h * 0.34);
+        g.quadraticCurveTo(x + w * 0.2, y + h * 0.48, x - w * 0.12, y + h * 0.42);
+        g.quadraticCurveTo(x - w * 0.38, y + h * 0.46, x - w * 0.5, y + h * 0.34);
+        g.closePath();
+        g.fillStyle = manIsDay ? fill : mShade(fill, 0.48); g.fill();
+        g.globalAlpha = 0.16;
+        mEll(g, x, y + h * 0.3, w * 0.4, h * 0.17, "#1b2436", false);
+        g.globalAlpha = 1;
+      }
+      function mSun(g, x, y, r, t, hot) {
+        var i;
+        g.save(); g.translate(x, y); g.rotate(t * 0.1);
+        g.fillStyle = hot ? "#ff4a12" : "#ff8f00";
+        for (i = 0; i < 12; i++) {
+          var a = i * Math.PI / 6, long = i % 2 === 0;
+          var r1 = r * 0.92, r2 = r * (long ? 1.72 : 1.38), da = 0.15;
+          g.beginPath();
+          g.moveTo(Math.cos(a - da) * r1, Math.sin(a - da) * r1);
+          g.quadraticCurveTo(Math.cos(a) * r2 * 1.04, Math.sin(a) * r2 * 1.04,
+                             Math.cos(a + da * 0.4) * r2, Math.sin(a + da * 0.4) * r2);
+          g.lineTo(Math.cos(a + da) * r1, Math.sin(a + da) * r1);
+          g.closePath(); g.fill();
+        }
+        g.restore();
+        mCirc(g, x, y, r, hot ? "#ffb03a" : "#ffd23f", false);
+        mCirc(g, x, y, r * 0.74, "#fff6c8", false);
+      }
+      function mMoon(g, x, y, r) {
+        var glow = g.createRadialGradient(x, y, r * 0.4, x, y, r * 2.1);
+        glow.addColorStop(0, "rgba(247,232,160,0.5)");
+        glow.addColorStop(1, "rgba(247,232,160,0)");
+        g.fillStyle = glow;
+        g.beginPath(); g.arc(x, y, r * 2.1, 0, 6.283); g.fill();
+        mCirc(g, x, y, r, "#f7e8a0", false);
+        mCirc(g, x - r * 0.34, y - r * 0.2, r * 0.17, "rgba(214,190,110,0.75)", false);
+        mCirc(g, x + r * 0.3, y + r * 0.34, r * 0.13, "rgba(214,190,110,0.75)", false);
+        mCirc(g, x + r * 0.42, y - r * 0.42, r * 0.1, "rgba(214,190,110,0.7)", false);
+      }
+      /* the sun by day, the moon by night, in every scene */
+      function mCelestial(g, x, y, r, t, hot) {
+        if (manIsDay) { mSun(g, x, y, r, t, hot); }
+        else { mMoon(g, x, y, r * 0.82); }
+      }
+      function mBolt(g, x, y, s, fill) {
+        g.beginPath();
+        g.moveTo(x, y);
+        g.lineTo(x - 26 * s, y + 62 * s);
+        g.lineTo(x - 4 * s, y + 62 * s);
+        g.lineTo(x - 30 * s, y + 128 * s);
+        g.lineTo(x + 30 * s, y + 48 * s);
+        g.lineTo(x + 6 * s, y + 48 * s);
+        g.lineTo(x + 30 * s, y);
+        g.closePath();
+        g.fillStyle = fill || "#ffe93f"; g.fill();
+        g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3.5; g.lineJoin = "round"; g.stroke();
+      }
+      function mUmbrella(g, cx, cy, r, color) {
+        var dir = 1, i; /* canopy always the normal way up */
+        g.save(); g.translate(cx, cy); g.scale(1, dir);
+        g.beginPath();
+        g.moveTo(-r, 0);
+        g.quadraticCurveTo(-r * 0.72, -r * 0.78, 0, -r * 0.82);
+        g.quadraticCurveTo(r * 0.72, -r * 0.78, r, 0);
+        for (i = 0; i < 4; i++) {
+          var x0 = r - (i * r) / 2;
+          g.quadraticCurveTo(x0 - r * 0.25, -r * 0.2, x0 - r * 0.5, 0);
+        }
+        g.closePath();
+        g.fillStyle = color; g.fill();
+        g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3.5; g.stroke();
+        g.strokeStyle = "rgba(35,32,43,0.45)"; g.lineWidth = 2.5;
+        for (i = -1; i <= 1; i++) {
+          g.beginPath(); g.moveTo(0, -r * 0.8);
+          g.quadraticCurveTo(i * r * 0.55, -r * 0.55, i * r * 0.98, -2); g.stroke();
+        }
+        mLine(g, 0, -r * 0.82, 0, -r * 1.02, MAN_OUTLINE, 4);
+        g.restore();
+        mLine(g, cx, cy - dir * r * 0.4, cx, cy + r * 0.92, MAN_OUTLINE, 4.5);
+        g.strokeStyle = MAN_OUTLINE; g.lineWidth = 4.5; g.lineCap = "round";
+        g.beginPath(); g.arc(cx - 7, cy + r * 0.92, 7, 0, Math.PI, false); g.stroke();
+      }
+
+      /* umbrella blown inside-out by heavy rain: canopy flipped up
+         into a bowl that collects water and spills it off the rim */
+      function mUmbrellaInverted(g, cx, cy, r, color, flap) {
+        var i;
+        g.save(); g.translate(cx, cy); g.rotate(flap || 0);
+        g.beginPath();
+        g.moveTo(-r, -r * 0.52);
+        g.quadraticCurveTo(-r * 0.55, r * 0.34, 0, r * 0.4);
+        g.quadraticCurveTo(r * 0.55, r * 0.34, r, -r * 0.52);
+        for (i = 0; i < 4; i++) {
+          var x0 = r - (i * r) / 2;
+          g.quadraticCurveTo(x0 - r * 0.25, -r * 0.78, x0 - r * 0.5, -r * 0.52);
+        }
+        g.closePath();
+        g.fillStyle = color; g.fill();
+        g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3.5; g.lineJoin = "round";
+        g.stroke();
+        g.strokeStyle = "rgba(35,32,43,0.5)"; g.lineWidth = 2.5;
+        for (i = -1; i <= 1; i++) {
+          g.beginPath(); g.moveTo(0, r * 0.38);
+          g.quadraticCurveTo(i * r * 0.55, -r * 0.1, i * r * 0.98, -r * 0.54);
+          g.stroke();
+        }
+        /* rainwater pooled in the bowl */
+        g.beginPath();
+        g.moveTo(-r * 0.62, -r * 0.34);
+        g.quadraticCurveTo(0, r * 0.16, r * 0.62, -r * 0.34);
+        g.quadraticCurveTo(0, -r * 0.52, -r * 0.62, -r * 0.34);
+        g.closePath();
+        g.fillStyle = "rgba(140,200,250,0.9)"; g.fill();
+        mLine(g, 0, r * 0.4, 0, r * 0.62, MAN_OUTLINE, 4);
+        g.restore();
+      }
+      function mClamp01(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
+      function mSmooth(a, b, x) {
+        var q = mClamp01((x - a) / (b - a));
+        return q * q * (3 - 2 * q);
+      }
+      function mMix(a, b, q) { return a + (b - a) * q; }
+
+      /* ----- the man himself (original character) ----- */
+      /* 90s cel style, drawn from scratch: side profile facing right,
+         big head, long droopy nose, reddish-brown flat-top hair, pink skin,
+         narrow orange-yellow one-piece outfit, long thin limbs.
+         Local coords: feet at (0,0), head centre about (0,-162). */
+      function drawMan(g, cx, feetY, t, o) {
+        o = o || {};
+        var ph = o.walkPhase != null ? o.walkPhase : t * 7;
+        var handL = o.handL || [-30, -86];
+        var handR = o.handR || [34, -88];
+        /* Gait phase: ph = 0 is left heel-strike (left foot planted
+           ahead, right foot toeing off behind). Arms swing opposite
+           to the same-side leg, so the right hand comes forward as
+           the left foot lands. The body is lowest at double support
+           (legs split) and rises as it passes over the planted foot;
+           running inverts that, dipping at mid-stance instead. */
+        var bobAmp = o.legMode === "walk" || o.legMode === "step" ? 3
+                   : o.legMode === "run" ? 5
+                   : o.legMode === "shuffle" ? 2 : 0;
+        var bodyBob = o.legMode === "run"
+          ? (0.5 + 0.5 * Math.cos(2 * ph)) * bobAmp
+          : (0.5 - 0.5 * Math.cos(2 * ph)) * bobAmp;
+        if (o.swingL) { handL = [handL[0] - Math.cos(ph) * o.swingL, handL[1] - Math.abs(Math.cos(ph)) * 2]; }
+        if (o.swingR) { handR = [handR[0] + Math.cos(ph) * o.swingR, handR[1] - Math.abs(Math.cos(ph)) * 2]; }
+        var sc = o.scale || 0.92;
+        g.save();
+        g.translate(cx, feetY);
+        /* slight forward lean and pitch rock while walking, on top of
+           whatever pose lean the scene asked for */
+        var lean = (o.lean || 0) + (bobAmp ? 0.045 + Math.sin(2 * ph) * 0.012 : 0);
+        if (lean) { g.rotate(lean); }
+        g.scale(sc, sc * (o.squash || 1));
+        /* bob the whole upper body; the feet below compensate so the
+           planted foot stays flat on the ground instead of floating */
+        g.translate(bobAmp ? Math.sin(ph) * 1.2 : 0, -bodyBob);
+        g.lineJoin = "round";
+        var skin = o.faceTint || "#f8a49b";
+        var handFill = o.mittens ? "#c62828" : skin;
+
+        /* back arm, thin, darker orange */
+        mLine(g, -7, -128, handL[0], handL[1], MAN_OUTLINE, 11);
+        mLine(g, -7, -128, handL[0], handL[1], "#e07f00", 6.5);
+        mEll(g, handL[0] + 3, handL[1], 9, 6, handFill, true);
+
+        /* Long thin legs on a real gait cycle. Each foot spends its
+           stance phase planted, travelling backwards relative to the
+           body at a constant rate (matched to how fast the scene
+           moves him across the frame, so it does not skate), then
+           lifts and swings forwards through the air with the knee
+           bent, toe up ready for the next heel-strike. */
+        var fL = [-11, 0], fR = [12, 0], kL = [-9, -38], kR = [11, -38];
+        var footAng = [0, 0];
+        function gaitLeg(offset, stride, liftH, stanceFrac) {
+          var p = ((ph + offset) % 6.283 + 6.283) % 6.283 / 6.283, q;
+          if (p < stanceFrac) {
+            q = p / stanceFrac;
+            return [stride * (1 - 2 * q), 0, Math.sin(q * Math.PI) * 0.12,
+                    q < 0.3 ? -0.16 + 0.16 * (q / 0.3)
+                            : 0.38 * ((q - 0.3) / 0.7)];
+          }
+          q = (p - stanceFrac) / (1 - stanceFrac);
+          return [-stride + 2 * stride * (1 - Math.cos(Math.PI * q)) / 2,
+                  -Math.sin(Math.PI * q) * liftH, Math.sin(Math.PI * q),
+                  0.3 - 0.48 * q];
+        }
+        if (o.legMode === "walk" || o.legMode === "step" ||
+            o.legMode === "run" || o.legMode === "shuffle") {
+          var stride = o.legMode === "run" ? 25 : o.legMode === "shuffle" ? 13 : 19;
+          var liftH = o.legMode === "run" ? 21 : o.legMode === "shuffle" ? 6 : 13;
+          var stance = o.legMode === "run" ? 0.38 : o.legMode === "shuffle" ? 0.55 : 0.5;
+          var kneeBend = o.legMode === "run" ? 16 : o.legMode === "shuffle" ? 8 : 13;
+          var gL = gaitLeg(0, stride, liftH, stance);
+          var gR = gaitLeg(Math.PI, stride, liftH, stance);
+          fL = [-2 + gL[0], gL[1] + bodyBob];
+          fR = [3 + gR[0], gR[1] + bodyBob];
+          kL = [(-5 + fL[0]) / 2 + 4 + gL[2] * kneeBend,
+                -40 - gL[2] * 7 + bodyBob * 0.55];
+          kR = [(6 + fR[0]) / 2 + 4 + gR[2] * kneeBend,
+                -40 - gR[2] * 7 + bodyBob * 0.55];
+          footAng = [gL[3], gR[3]];
+        } else if (o.legMode === "tuck") {
+          fL = [-18, -24 + bodyBob]; fR = [18, -14 + bodyBob];
+          kL = [4, -48]; kR = [26, -42];
+          footAng = [0.3, 0.3];
+        }
+        mLine(g, -5, -76, kL[0], kL[1], MAN_OUTLINE, 11);
+        mLine(g, 6, -76, kR[0], kR[1], MAN_OUTLINE, 11);
+        mLine(g, -5, -76, kL[0], kL[1], "#e8930c", 6.5);
+        mLine(g, 6, -76, kR[0], kR[1], "#f59b00", 6.5);
+        mLine(g, kL[0], kL[1], fL[0], fL[1] - 3, MAN_OUTLINE, 10);
+        mLine(g, kR[0], kR[1], fR[0], fR[1] - 3, MAN_OUTLINE, 10);
+        mLine(g, kL[0], kL[1], fL[0], fL[1] - 3, "#e8930c", 6);
+        mLine(g, kR[0], kR[1], fR[0], fR[1] - 3, "#f59b00", 6);
+        /* pointed orange feet, same one-piece colour; the foot rolls
+           heel-to-toe through stance and points as it swings through */
+        var feet = [fL, fR], fi;
+        for (fi = 0; fi < 2; fi++) {
+          g.save();
+          g.translate(feet[fi][0], feet[fi][1] - 3);
+          g.rotate(footAng[fi]);
+          g.beginPath();
+          g.moveTo(-6, -4);
+          g.lineTo(17, 2);
+          g.lineTo(-5, 3);
+          g.closePath();
+          g.fillStyle = fi ? "#f59b00" : "#e8930c"; g.fill();
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2.5; g.stroke();
+          g.restore();
+        }
+
+        /* narrow one-piece outfit, no collar, no buttons */
+        if (o.jacketFlap) {
+          var fl = Math.sin(t * 14) * 7;
+          g.beginPath();
+          g.moveTo(-13, -80); g.lineTo(-50, -70 + fl); g.lineTo(-12, -58);
+          g.closePath();
+          g.fillStyle = "#ffa200"; g.fill();
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3; g.stroke();
+        }
+        g.beginPath();
+        g.moveTo(-14, -134);
+        g.quadraticCurveTo(0, -140, 14, -134);
+        g.quadraticCurveTo(17, -104, 15, -72);
+        g.quadraticCurveTo(0, -65, -15, -72);
+        g.quadraticCurveTo(-17, -104, -14, -134);
+        g.closePath();
+        g.fillStyle = "#ffa200"; g.fill();
+        g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3; g.stroke();
+        g.beginPath();
+        g.moveTo(-14, -132);
+        g.quadraticCurveTo(-16, -102, -14, -74);
+        g.lineTo(-6, -72);
+        g.quadraticCurveTo(-8, -104, -6, -136);
+        g.closePath();
+        g.fillStyle = "rgba(190,100,0,0.45)"; g.fill();
+
+        /* front arm */
+        mLine(g, 8, -128, handR[0], handR[1], MAN_OUTLINE, 11.5);
+        mLine(g, 8, -128, handR[0], handR[1], "#ffa200", 7);
+        mEll(g, handR[0] + 3, handR[1], 9.5, 6, handFill, true);
+
+        if (o.scarf) {
+          var sw2 = Math.sin(t * 5) * 5;
+          g.beginPath();
+          g.moveTo(-12, -132); g.lineTo(-46, -104 + sw2); g.lineTo(-32, -94 + sw2);
+          g.lineTo(-2, -122);
+          g.closePath();
+          g.fillStyle = "#c62828"; g.fill();
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2.5; g.stroke();
+          mRR(g, -19, -146, 38, 15, 7);
+          g.fillStyle = "#c62828"; g.fill(); g.stroke();
+        }
+        if (o.tieFly) {
+          var tw = Math.sin(t * 16) * 8;
+          g.beginPath();
+          g.moveTo(6, -134); g.lineTo(-46, -126 + tw); g.lineTo(-52, -112 + tw);
+          g.lineTo(0, -120);
+          g.closePath();
+          g.fillStyle = "#c62828"; g.fill();
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2.5; g.stroke();
+        }
+
+        /* head: big, in profile, long nose pointing right */
+        g.save();
+        g.translate(0, -140);
+        if (o.headTilt) { g.rotate(o.headTilt); }
+        g.translate(0, 140);
+        var hy = -162;
+        g.beginPath();
+        g.moveTo(-8, -134);
+        g.quadraticCurveTo(-25, -140, -26, -160);
+        g.quadraticCurveTo(-27, -184, -12, -192);
+        g.lineTo(15, -194);
+        g.quadraticCurveTo(24, -192, 23, -178);
+        g.quadraticCurveTo(24, -171, 19, -167);
+        g.lineTo(48, -155);               /* long droopy nose */
+        g.quadraticCurveTo(51, -149, 38, -148);
+        g.lineTo(27, -149);
+        g.quadraticCurveTo(32, -142, 25, -138);
+        g.quadraticCurveTo(17, -132, 7, -133);
+        g.closePath();
+        g.fillStyle = skin; g.fill();
+        g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3; g.stroke();
+        mCirc(g, -10, hy + 4, 6, skin, true);
+        mCirc(g, 40, hy + 11, 1.8, MAN_OUTLINE, false);
+        g.strokeStyle = MAN_OUTLINE; g.lineCap = "round";
+        if (o.eyes === "closed" || o.eyes === "happy") {
+          g.lineWidth = 3.5;
+          g.beginPath(); g.arc(11, hy - 6, 6, Math.PI * 1.05, Math.PI * 1.95); g.stroke();
+          mLine(g, 2, hy - 18, 18, hy - 19, MAN_HAIR, 4);
+        } else if (o.eyes === "scared") {
+          mEll(g, 12, hy - 8, 8, 10.5, "#ffffff", true);
+          mCirc(g, 16, hy - 13, 2.6, MAN_OUTLINE, false);
+          mLine(g, 0, hy - 24, 18, hy - 21, MAN_HAIR, 4);
+        } else if (o.eyes === "worried") {
+          mEll(g, 12, hy - 8, 6, 7.5, "#ffffff", true);
+          mCirc(g, 15, hy - 11, 2.4, MAN_OUTLINE, false);
+          mLine(g, 1, hy - 20, 18, hy - 15, MAN_HAIR, 4);
+        } else if (o.eyes === "squint") {
+          mLine(g, 4, hy - 8, 18, hy - 8, MAN_OUTLINE, 3.5);
+          mLine(g, 2, hy - 17, 18, hy - 15, MAN_HAIR, 4);
+        } else {
+          mCirc(g, 12, hy - 8 + (o.lookUp ? -2 : 0), 3.2, MAN_OUTLINE, false);
+          mLine(g, 2, hy - 18, 18, hy - 19, MAN_HAIR, 4);
+        }
+        g.lineWidth = 3;
+        if (o.mouth === "o") {
+          mEll(g, 22, hy + 19, 5.5, 7.5, "#8c3b2e", true);
+        } else if (o.mouth === "worried") {
+          g.beginPath();
+          g.moveTo(12, hy + 22);
+          g.quadraticCurveTo(16, hy + 17, 20, hy + 22);
+          g.quadraticCurveTo(23, hy + 26, 26, hy + 22);
+          g.stroke();
+        } else if (o.mouth === "chatter") {
+          mRR(g, 10, hy + 14, 18, 12, 3);
+          g.fillStyle = "#ffffff"; g.fill();
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2.5; g.stroke();
+          mLine(g, 10, hy + 20, 28, hy + 20, MAN_OUTLINE, 2);
+          mLine(g, 16, hy + 14, 16, hy + 26, MAN_OUTLINE, 2);
+          mLine(g, 22, hy + 14, 22, hy + 26, MAN_OUTLINE, 2);
+        } else if (o.mouth === "flat") {
+          mLine(g, 13, hy + 21, 26, hy + 21, MAN_OUTLINE, 3);
+        } else {
+          g.beginPath(); g.arc(15, hy + 12, 9, 0.35, Math.PI - 0.7); g.stroke();
+        }
+        if (o.icicle) {
+          /* a round droplet swelling on the nose tip, then dripping */
+          var drip = (t * 0.55) % 1;
+          var dr = 3.5 + drip * 4.5;
+          g.beginPath();
+          g.moveTo(41, hy + 13);
+          g.quadraticCurveTo(41 + dr, hy + 16 + dr * 0.7, 41, hy + 16 + dr * 1.7);
+          g.quadraticCurveTo(41 - dr, hy + 16 + dr * 0.7, 41, hy + 13);
+          g.closePath();
+          g.fillStyle = "rgba(170,225,255,0.95)"; g.fill();
+          g.strokeStyle = "rgba(35,32,43,0.55)"; g.lineWidth = 1.8; g.stroke();
+          mCirc(g, 41 - dr * 0.32, hy + 16 + dr * 0.95, dr * 0.26,
+                "rgba(255,255,255,0.9)", false);
+          if (drip > 0.72) {
+            var fall = (drip - 0.72) / 0.28;
+            mEll(g, 41, hy + 34 + fall * fall * 52, 4.2, 6,
+                 "rgba(170,225,255,0.9)", false);
+          }
+        }
+        if (o.nightcap) {
+          /* nightcap seated on the skull: the dome overlaps the head
+             all the way down to the band, and the floppy tail grows
+             out of the dome, so nothing floats or looks snapped off */
+          var flop = Math.sin(t * 2.2) * 4;
+          g.beginPath();
+          g.moveTo(-26, hy - 12);
+          g.quadraticCurveTo(-27, hy - 38, -12, hy - 50);
+          g.quadraticCurveTo(4, hy - 58, 17, hy - 48);
+          g.quadraticCurveTo(25, hy - 40, 24, hy - 12);
+          g.closePath();
+          g.fillStyle = "#3a4fd8"; g.fill();
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3; g.stroke();
+          g.beginPath();
+          g.moveTo(-14, hy - 52);
+          g.quadraticCurveTo(-38, hy - 58, -52 + flop, hy - 36);
+          g.quadraticCurveTo(-36, hy - 30, -20, hy - 34);
+          g.quadraticCurveTo(-24, hy - 44, -14, hy - 52);
+          g.closePath();
+          g.fillStyle = "#3a4fd8"; g.fill();
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3; g.stroke();
+          mCirc(g, -52 + flop, hy - 35, 8.5, "#ffd94d", true);
+          /* band drawn over the seam between cap and forehead */
+          mRR(g, -27, hy - 24, 52, 13, 6);
+          g.fillStyle = "#ffd94d"; g.fill();
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2.5; g.stroke();
+        } else {
+          /* reddish-brown flat-top hair, straight fringe, tapered back.
+             Any lift/tilt pivots around the scalp (0, hy-20) and stays
+             small, so the hair always sits on the head. */
+          g.save();
+          var hx = o.hairOff ? o.hairOff[0] : 0;
+          var hyy = o.hairOff ? o.hairOff[1] : 0;
+          g.translate(hx, hyy + hy - 20);
+          if (o.hairTilt) { g.rotate(o.hairTilt); }
+          g.translate(0, -(hy - 20));
+          g.beginPath();
+          g.moveTo(24, hy - 16);
+          g.lineTo(24, hy - 36);
+          g.lineTo(-20, hy - 38);
+          g.quadraticCurveTo(-28, hy - 37, -28, hy - 24);
+          g.lineTo(-25, hy + 2);
+          g.lineTo(-16, hy - 8);
+          g.quadraticCurveTo(-14, hy - 20, -4, hy - 21);
+          g.quadraticCurveTo(8, hy - 22, 15, hy - 19);
+          g.quadraticCurveTo(21, hy - 17, 24, hy - 16);
+          g.closePath();
+          g.fillStyle = MAN_HAIR; g.fill();
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2.5; g.stroke();
+          mLine(g, -16, hy - 32, 18, hy - 31, MAN_HAIR_HI, 5);
+          if (o.hairSpike) {
+            /* fright: hair standing on end in stiff spikes */
+            var spikeX = [-19, -9, 1, 11, 20], si;
+            for (si = 0; si < spikeX.length; si++) {
+              var sxp = spikeX[si];
+              var leanS = (si - 2) * 5;
+              g.beginPath();
+              g.moveTo(sxp - 6, hy - 34);
+              g.lineTo(sxp + leanS, hy - 66 - (si % 2) * 7);
+              g.lineTo(sxp + 7, hy - 34);
+              g.closePath();
+              g.fillStyle = MAN_HAIR; g.fill();
+              g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2.5; g.stroke();
+            }
+          }
+          if (o.snowCap) { mEll(g, -2, hy - 38, 24, 8, "#ffffff", false); }
+          g.restore();
+        }
+        if (o.sunglasses) {
+          /* drawn over the hair; the temple arm runs back along the
+             side of the head to the ear, never across the cheek */
+          var sy = o.sunglasses === "forehead" ? hy - 34 : hy - 18;
+          if (o.sunglasses === "forehead") {
+            mLine(g, 2, sy + 8, -17, hy - 22, MAN_OUTLINE, 4);
+          } else {
+            mLine(g, 2, sy + 7, -12, hy - 5, MAN_OUTLINE, 4);
+          }
+          mRR(g, 0, sy, 30, 17, 5);
+          g.fillStyle = "#15151c"; g.fill();
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2.5; g.stroke();
+          mLine(g, 7, sy + 13, 15, sy + 4, "rgba(255,255,255,0.75)", 3);
+        }
+        if (o.earmuffs) { mCirc(g, -10, hy + 4, 9.5, "#c62828", true); }
+        g.restore();
+        g.restore();
+      }
+
+      /* blown flat by the wind: prone, sliding across the ground */
+      function drawManBlown(g, cx, groundY, t) {
+        var bob = Math.sin(t * 9) * 3, flail = Math.sin(t * 11) * 12;
+        g.save();
+        g.translate(cx, groundY + bob);
+        g.lineJoin = "round";
+        /* trailing legs */
+        mLine(g, -56, -24, -102, -14 + flail * 0.5, MAN_OUTLINE, 11);
+        mLine(g, -56, -24, -102, -14 + flail * 0.5, "#e8930c", 6.5);
+        mLine(g, -102, -14 + flail * 0.5, -138, -26 - flail * 0.4, MAN_OUTLINE, 10);
+        mLine(g, -102, -14 + flail * 0.5, -138, -26 - flail * 0.4, "#e8930c", 6);
+        mLine(g, -52, -14, -94, -4 - flail * 0.4, MAN_OUTLINE, 11);
+        mLine(g, -52, -14, -94, -4 - flail * 0.4, "#f59b00", 6.5);
+        mLine(g, -94, -4 - flail * 0.4, -126, -12 + flail * 0.4, MAN_OUTLINE, 10);
+        mLine(g, -94, -4 - flail * 0.4, -126, -12 + flail * 0.4, "#f59b00", 6);
+        /* horizontal one-piece body */
+        g.save(); g.rotate(-0.05);
+        mRR(g, -74, -42, 138, 38, 19);
+        g.fillStyle = "#ffa200"; g.fill();
+        g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3; g.stroke();
+        g.restore();
+        /* arms scrabbling forward */
+        mLine(g, 40, -18, 88, -4 + flail * 0.5, MAN_OUTLINE, 11);
+        mLine(g, 40, -18, 88, -4 + flail * 0.5, "#ffa200", 6.5);
+        mEll(g, 94, -4 + flail * 0.5, 10, 6, "#f8a49b", true);
+        mLine(g, 34, -30, 74, -44 - flail * 0.4, MAN_OUTLINE, 11);
+        mLine(g, 34, -30, 74, -44 - flail * 0.4, "#e8930c", 6.5);
+        mEll(g, 80, -44 - flail * 0.4, 9, 6, "#f8a49b", true);
+        /* head raised at the front, nose into the wind */
+        g.save();
+        g.translate(76, -52);
+        g.beginPath();
+        g.moveTo(-10, 26);
+        g.quadraticCurveTo(-26, 20, -27, 0);
+        g.quadraticCurveTo(-28, -24, -12, -32);
+        g.lineTo(15, -34);
+        g.quadraticCurveTo(24, -32, 23, -18);
+        g.quadraticCurveTo(24, -11, 19, -7);
+        g.lineTo(48, 5);
+        g.quadraticCurveTo(51, 11, 38, 12);
+        g.lineTo(27, 11);
+        g.quadraticCurveTo(32, 18, 25, 22);
+        g.quadraticCurveTo(16, 28, 4, 27);
+        g.closePath();
+        g.fillStyle = "#f8a49b"; g.fill();
+        g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3; g.stroke();
+        mCirc(g, -10, 4, 6, "#f8a49b", true);
+        mLine(g, 4, -8, 18, -8, MAN_OUTLINE, 3.5);
+        mLine(g, 2, -17, 18, -15, MAN_HAIR, 4);
+        mRR(g, 10, 14, 18, 11, 3);
+        g.fillStyle = "#ffffff"; g.fill();
+        g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2.5; g.stroke();
+        mLine(g, 10, 19.5, 28, 19.5, MAN_OUTLINE, 2);
+        /* hair stays planted on the scalp; only the back edge streams
+           and flutters in the wind */
+        var flutter = Math.sin(t * 13) * 4;
+        g.beginPath();
+        g.moveTo(24, -16);
+        g.lineTo(24, -36);
+        g.lineTo(-20, -38);
+        g.quadraticCurveTo(-36, -40, -48 + flutter, -30 + flutter * 0.5);
+        g.quadraticCurveTo(-36, -24, -28, -18);
+        g.lineTo(-25, 2);
+        g.lineTo(-16, -8);
+        g.quadraticCurveTo(-14, -20, -4, -21);
+        g.quadraticCurveTo(8, -22, 15, -19);
+        g.quadraticCurveTo(21, -17, 24, -16);
+        g.closePath();
+        g.fillStyle = MAN_HAIR; g.fill();
+        g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2.5; g.stroke();
+        mLine(g, -16, -32, 18, -31, MAN_HAIR_HI, 5);
+        g.restore();
+        g.restore();
+      }
+
+      /* ----- backdrop: sky, skyline, ground ----- */
+      var MAN_PALETTES = {
+        sun:      { sky: ["#ff6a00", "#ff9e2c", "#ffc93c"], hill: "#7a6a2e", far: "#c97b8e",
+                    bld: ["#8e6fc8", "#d97b8c", "#e8a15c", "#5f8fd0", "#b85a7a", "#c98a3a"],
+                    landmark: "#5f6fd0", ground: "#3f9e2e" },
+        hot:      { sky: ["#e83a12", "#ff6a1a", "#ffb03a"], hill: "#8e3a2e", far: "#d96a5a",
+                    bld: ["#c94f6e", "#e8734a", "#8e4a9e", "#d94f2e", "#b85a8e", "#e8a15c"],
+                    landmark: "#7a3560", ground: "#d93a1e" },
+        cloud:    { sky: ["#7a5fd0", "#d96a9b", "#ffb03a"], hill: "#4a3f7a", far: "#8e6fc8",
+                    bld: ["#5f6fd0", "#8e6fc8", "#d97b8c", "#4a7ac9", "#b85a9e", "#e8a15c"],
+                    landmark: "#3a4f9e", ground: "#3f8f3a" },
+        overcast: { sky: ["#5a6b8c", "#93a3b8", "#c4d0dc"], hill: "#43536e", far: "#71809a",
+                    bld: ["#5f7fa8", "#7a8fb0", "#4a6b94", "#8e9fc0", "#64748e", "#546e8e"],
+                    landmark: "#3d5a80", ground: "#1450a0" },
+        drizzle:  { sky: ["#1c4f9e", "#2a6fd6", "#7fb2d9"], hill: "#1e4470", far: "#3a6ea8",
+                    bld: ["#2a5fa8", "#3a7ac9", "#5f8fd0", "#1e4f9e", "#4a8fd0", "#2e6bb0"],
+                    landmark: "#144a8e", ground: "#0a3a7a" },
+        rain:     { sky: ["#2a5fa8", "#4a86c9", "#8fb7dd"], hill: "#2e5280", far: "#4a76b0",
+                    bld: ["#3a6eb8", "#4a86c9", "#6a9fd4", "#2e5fa8", "#7fb2d9", "#4078be"],
+                    landmark: "#2a528e", ground: "#14509e" },
+        heavyrain:{ sky: ["#1c447e", "#2e62a8", "#5f8fc4"], hill: "#24466e", far: "#3d6396",
+                    bld: ["#2e5a9e", "#3a6eb4", "#4a7ec0", "#244e8e", "#5f92cc", "#3466a8"],
+                    landmark: "#1e447e", ground: "#0e3a7a" },
+        thunder:  { sky: ["#3d1e66", "#6a2a8e", "#b83a7a"], hill: "#331a52", far: "#552a7e",
+                    bld: ["#4a2a8e", "#62349e", "#3a4fb8", "#722a7e", "#2e449e", "#82348e"],
+                    landmark: "#2a347e", ground: "#123a5e" },
+        wind:     { sky: ["#b83a7a", "#e86a9b", "#f2b8c6"], hill: "#7a3560", far: "#c96a9e",
+                    bld: ["#a84a8e", "#c96a9e", "#8e5fc0", "#d97ba8", "#7a4a9e", "#e08ab0"],
+                    landmark: "#6a3a8e", ground: "#3a2a5e" },
+        cold:     { sky: ["#1e2a9e", "#3a4fd8", "#8fb7ff"], hill: "#2e3a8f", far: "#5a6fd0",
+                    bld: ["#3a5fc9", "#5a6fd0", "#7a8fe0", "#2e4fa8", "#8e6fc8", "#4a62c9"],
+                    landmark: "#24348e", ground: "#1e3a9e" },
+        coldNight:{ sky: ["#070f38", "#14245e", "#2a3a72"], hill: "#0e1a3d", far: "#22335e",
+                    bld: ["#1c2f5e", "#243a72", "#16264e", "#2e447e", "#1a2c58", "#283e6e"],
+                    landmark: "#101f42", ground: "#122a5e" },
+        fog:      { sky: ["#5a7a63", "#8aa892", "#c4d4c0"], hill: "#4a6b52", far: "#7a9a82",
+                    bld: ["#5f8570", "#718f7a", "#4a7560", "#87a892", "#647f6e", "#557a68"],
+                    landmark: "#46685a", ground: "#3f7d4e" },
+        snow:     { sky: ["#5f9fd8", "#a8d0f0", "#e8f4ff"], hill: "#7fa8c9", far: "#9db8d9",
+                    bld: ["#6a8fd0", "#8e7ac9", "#d97b9e", "#4a7ac9", "#a87ac0", "#5f9fd8"],
+                    landmark: "#3a5fa8", ground: "#ffffff" },
+        heavysnow:{ sky: ["#4a7ab8", "#8fb7e0", "#dfeefc"], hill: "#6488b0", far: "#8fb0d4",
+                    bld: ["#5a7fc0", "#7a6ab8", "#c96a8e", "#3f6cb0", "#9678b8", "#4a8ac9"],
+                    landmark: "#33548e", ground: "#ffffff" },
+        night:    { sky: ["#060f33", "#12245e", "#2a3a6e"], hill: "#0e1a3d", far: "#22335e",
+                    bld: ["#1c2f5e", "#243a72", "#16264e", "#2e447e", "#1a2c58", "#283e6e"],
+                    landmark: "#101f42", ground: "#14402e" },
+        /* the clear-sky scene previewed in daytime */
+        nightDay: { sky: ["#3a7ac9", "#7fb2d9", "#cfe8f8"], hill: "#4a7a5e", far: "#7a9fc0",
+                    bld: ["#5f8fd0", "#8e6fc8", "#d97b8c", "#4a7ac9", "#b85a9e", "#e8a15c"],
+                    landmark: "#3a5fa8", ground: "#3f8f3a" }
+      };
+      function mShade(hex, f) {
+        var n = parseInt(hex.substring(1), 16);
+        return "rgb(" + Math.round(((n >> 16) & 255) * f) + "," +
+          Math.round(((n >> 8) & 255) * f) + "," +
+          Math.round((n & 255) * f) + ")";
+      }
+      /* Every scene follows Shirley's day/night: by night the sky,
+         skyline and ground all darken (windows light up, stars and
+         the moon come out); by day the scene palette is used as-is. */
+      function manPalette(scene) {
+        var p;
+        if (scene === "cold" && !manIsDay) { p = MAN_PALETTES.coldNight; }
+        else if (scene === "night" && manIsDay) { p = MAN_PALETTES.nightDay; }
+        else { p = MAN_PALETTES[scene] || MAN_PALETTES.cloud; }
+        if (manIsDay || scene === "night" || scene === "cold") { return p; }
+        var q = {
+          sky: [mShade(p.sky[0], 0.34), mShade(p.sky[1], 0.34),
+                mShade(p.sky[2], 0.34)],
+          hill: mShade(p.hill, 0.5), far: mShade(p.far, 0.5),
+          bld: [], landmark: mShade(p.landmark, 0.5),
+          ground: mShade(p.ground, 0.55)
+        };
+        for (var i = 0; i < p.bld.length; i++) {
+          q.bld.push(mShade(p.bld[i], 0.5));
+        }
+        if (scene === "sun" || scene === "hot") {
+          q.sky = ["#060f33", "#12245e", "#2a3a6e"];
+        }
+        return q;
+      }
+      function drawBackdrop(g, scene, t) {
+        var p = manPalette(scene);
+        var grad = g.createLinearGradient(0, 0, 0, 360);
+        grad.addColorStop(0, p.sky[0]);
+        grad.addColorStop(0.55, p.sky[1]);
+        grad.addColorStop(1, p.sky[2]);
+        g.fillStyle = grad;
+        g.fillRect(0, 0, 640, 360);
+        /* lit windows and stars are a night thing, in every scene */
+        var dark = !manIsDay;
+        var i, b;
+        if (!manIsDay) {
+          var starF = (scene === "fog" || scene === "overcast") ? 0.3
+                    : (scene === "rain" || scene === "heavyrain" ||
+                       scene === "thunder") ? 0.45 : 1;
+          for (i = 0; i < manStars.length; i++) {
+            var st = manStars[i];
+            var a = starF * (0.35 + 0.55 * (0.5 + 0.5 * Math.sin(t * 2 + st.p)));
+            g.fillStyle = "rgba(255,255,255," + a + ")";
+            g.beginPath(); g.arc(st.x, st.y, st.r, 0, 6.283); g.fill();
+          }
+        }
+        /* distant hills behind the skyline */
+        g.globalAlpha = scene === "fog" ? 0.25 : 0.55;
+        g.fillStyle = p.hill;
+        g.beginPath();
+        g.moveTo(0, 304);
+        g.quadraticCurveTo(90, 168, 210, 232);
+        g.quadraticCurveTo(320, 150, 440, 224);
+        g.quadraticCurveTo(550, 158, 640, 218);
+        g.lineTo(640, 304);
+        g.closePath(); g.fill();
+        g.globalAlpha = 1;
+        /* far skyline, washed out */
+        g.globalAlpha = scene === "fog" ? 0.2 : 0.6;
+        g.fillStyle = p.far;
+        for (i = 0; i < manBuildingsFar.length; i++) {
+          b = manBuildingsFar[i];
+          g.fillRect(b.x, 304 - b.h, b.w, b.h);
+        }
+        g.globalAlpha = scene === "fog" ? 0.38 : 1;
+        /* dense near skyline, blue-purple blocks with lit windows */
+        for (i = 0; i < manBuildings.length; i++) {
+          b = manBuildings[i];
+          g.fillStyle = p.bld[Math.floor(b.seed * 997) % p.bld.length];
+          g.fillRect(b.x, 304 - b.h, b.w, b.h);
+          g.fillStyle = "rgba(0,0,0,0.22)";
+          g.fillRect(b.x + b.w - 5, 304 - b.h, 5, b.h);
+          var cols = Math.floor(b.w / 10), rows = Math.floor(b.h / 14), cx, cy;
+          for (cy = 0; cy < rows; cy++) {
+            for (cx = 0; cx < cols; cx++) {
+              var lit = ((cx * 7 + cy * 13 + Math.floor(b.seed * 97)) % 5) < 2;
+              g.fillStyle = lit && dark ? "rgba(255,214,120,0.95)"
+                        : lit ? "rgba(255,240,200,0.75)" : "rgba(20,24,60,0.35)";
+              g.fillRect(b.x + 4 + cx * 10, 304 - b.h + 6 + cy * 14, 4.5, 6.5);
+            }
+          }
+        }
+        /* landmark tower with diagonal cross-bracing and a spire */
+        var lx = 468, lw = 44, lh = 214, ly = 304 - lh;
+        g.fillStyle = p.landmark;
+        g.beginPath();
+        g.moveTo(lx, 304); g.lineTo(lx + 4, ly + 26); g.lineTo(lx + lw / 2, ly);
+        g.lineTo(lx + lw - 4, ly + 26); g.lineTo(lx + lw, 304);
+        g.closePath(); g.fill();
+        mLine(g, lx + lw / 2, ly, lx + lw / 2, ly - 34, p.landmark, 3.5);
+        g.strokeStyle = dark ? "rgba(255,214,120,0.8)" : "rgba(255,255,255,0.55)";
+        g.lineWidth = 2.5;
+        var seg;
+        for (seg = 0; seg < 4; seg++) {
+          var y0 = ly + 30 + seg * 44, y1 = y0 + 44;
+          g.beginPath();
+          g.moveTo(lx + 3, y0); g.lineTo(lx + lw - 3, y1);
+          g.moveTo(lx + lw - 3, y0); g.lineTo(lx + 3, y1);
+          g.stroke();
+        }
+        g.globalAlpha = 1;
+        /* flat ground band */
+        g.fillStyle = p.ground;
+        g.fillRect(0, 304, 640, 56);
+        g.fillStyle = "rgba(0,0,0,0.2)";
+        g.fillRect(0, 304, 640, 4);
+        g.fillStyle = "rgba(255,255,255,0.14)";
+        g.fillRect(0, 308, 640, 2);
+      }
+      function manShadow(g, x, y, w) {
+        mEll(g, x, y + 4, w, 8, "rgba(0,0,0,0.25)", false);
+      }
+      function drawRain(g, t, count, areaX, areaW, alpha, width) {
+        g.strokeStyle = "rgba(190,220,255," + (alpha == null ? 0.85 : alpha) + ")";
+        g.lineWidth = width == null ? 3 : width; g.lineCap = "round";
+        for (var i = 0; i < count && i < manDrops.length; i++) {
+          var d = manDrops[i];
+          var y = (d.y + t * d.s) % 390 - 15;
+          var x = areaX == null ? d.x : areaX + ((d.x % areaW) + areaW) % areaW;
+          g.beginPath(); g.moveTo(x, y); g.lineTo(x - 4, y + d.l); g.stroke();
+        }
+      }
+      function drawRipples(g, t, centers, strength) {
+        for (var i = 0; i < centers.length; i++) {
+          for (var k = 0; k < 2; k++) {
+            var rp = (t * 0.9 + i * 0.37 + k * 0.5) % 1;
+            g.strokeStyle = "rgba(200,230,255," +
+              ((1 - rp) * 0.75 * (strength || 1)) + ")";
+            g.lineWidth = 2.5;
+            g.beginPath();
+            g.ellipse ? g.ellipse(centers[i][0], centers[i][1],
+              6 + rp * 30, 2 + rp * 7, 0, 0, 6.283)
+              : g.arc(centers[i][0], centers[i][1], 6 + rp * 30, 0, 6.283);
+            g.stroke();
+          }
+        }
+      }
+      function drawSnowfall(g, t, count) {
+        for (var i = 0; i < count && i < manFlakes.length; i++) {
+          var f = manFlakes[i];
+          var y = (f.y + t * f.s) % 385 - 12;
+          var x = f.x + Math.sin(t * 1.6 + f.p) * 16;
+          mCirc(g, x, y, f.r, "rgba(255,255,255,0.95)", false);
+        }
+      }
+      /* big flower carried in his hand while he walks and smells it */
+      function drawHeldFlower(g, hx, hy, t) {
+        var sway = Math.sin(t * 2.4) * 4;
+        var fx = hx + 36 + sway, fy = hy - 54;
+        g.strokeStyle = "#2e7d32"; g.lineWidth = 5; g.lineCap = "round";
+        g.beginPath();
+        g.moveTo(hx, hy + 26);
+        g.quadraticCurveTo(hx + 14, hy - 16, fx, fy + 12);
+        g.stroke();
+        mEll(g, hx + 8, hy - 2, 13, 6, "#43a047", true);
+        var i;
+        for (i = 0; i < 6; i++) {
+          var a = i * Math.PI / 3 + Math.sin(t * 2.4) * 0.07;
+          mEll(g, fx + Math.cos(a) * 17, fy + Math.sin(a) * 17, 13.5, 10.5,
+               i % 2 ? "#ff5a7a" : "#ff7bac", true);
+        }
+        mCirc(g, fx, fy, 12, "#ffd94d", true);
+      }
+
+      /* ----- scenes ----- */
+      /* In every scene he traverses the frame left to right and loops,
+         arms and legs swinging; the sun / rain cloud follows him. */
+      function manCycle(t, period) { return (t % period) / period; }
+      function drawManScene(t) {
+        if (!manCtx) { return; }
+        var g = manCtx, scene = manScene;
+        var groundY = 322;
+        drawBackdrop(g, scene, t);
+        var i, cyc, mx, bob;
+
+        if (scene === "sun") {
+          cyc = manCycle(t, 9); mx = 92 + cyc * 436;
+          mCelestial(g, 104 + cyc * 392, 80, 42, t, false);
+          mCloud(g, 540 - cyc * 120, 58, 132, 52, "#ffffff");
+          bob = (0.5 - 0.5 * Math.cos(2 * t * 4.4)) * 3;
+          manShadow(g, mx, groundY, 42);
+          drawHeldFlower(g, mx + 46, groundY - 104 - bob, t);
+          drawMan(g, mx, groundY, t, {
+            legMode: "walk", walkPhase: t * 4.4,
+            lean: 0.09, headTilt: 0.16, eyes: "happy", mouth: "smile",
+            sunglasses: manIsDay ? "forehead" : null,
+            handL: [-30, -86], swingL: 13, handR: [50, -112]
+          });
+          g.strokeStyle = "rgba(255,255,255,0.9)"; g.lineWidth = 3.5; g.lineCap = "round";
+          for (i = 0; i < 2; i++) {
+            var sy = groundY - 176 - ((t * 24 + i * 20) % 40);
+            g.beginPath();
+            g.arc(mx + 66 + Math.sin(t * 3 + i * 2) * 5, sy, 7, Math.PI * 0.9, Math.PI * 1.9);
+            g.stroke();
+          }
+        } else if (scene === "hot") {
+          /* 酷熱 (day and night): no bed, no twisted pose — he just
+             stands in front of a desk fan on a little table, face
+             turned into the breeze, hair streaming back,
+             sweating, holding a melting ice lolly. Sun by day,
+             moon by night. */
+          mx = 250;
+          mCelestial(g, 104, 66, manIsDay ? 46 : 34, t, true);
+          /* heat shimmer rising in the background */
+          g.strokeStyle = "rgba(255,150,90,0.32)";
+          g.lineWidth = 4; g.lineCap = "round";
+          for (i = 0; i < 3; i++) {
+            var hx2 = 128 + i * 44;
+            var hy3 = 302 - ((t * 34 + i * 27) % 58);
+            g.beginPath();
+            g.moveTo(hx2, hy3);
+            g.quadraticCurveTo(hx2 + 8, hy3 - 12, hx2, hy3 - 24);
+            g.quadraticCurveTo(hx2 - 8, hy3 - 36, hx2, hy3 - 48);
+            g.stroke();
+          }
+          manShadow(g, mx, groundY, 44);
+          manShadow(g, 473, groundY, 82);
+
+          /* little table the fan sits on */
+          mLine(g, 414, 262, 414, groundY, "#4a2a14", 10);
+          mLine(g, 532, 262, 532, groundY, "#4a2a14", 10);
+          mRR(g, 396, 250, 154, 12, 5);
+          g.fillStyle = "#8a5a30"; g.fill();
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3; g.stroke();
+
+          /* desk fan facing him: base, neck, spinning blades, cage.
+             A faint 1px vibration while it runs. */
+          var fanX = 473, fanY = 180 + Math.sin(t * 40) * 0.7;
+          mEll(g, fanX, 248, 34, 8, "#3a5a8e", true);
+          mLine(g, fanX, 246, fanX, fanY + 26, MAN_OUTLINE, 13);
+          mLine(g, fanX, 246, fanX, fanY + 26, "#4a76b0", 8);
+          /* power cord trailing off the table */
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3;
+          g.beginPath();
+          g.moveTo(fanX + 26, 248);
+          g.quadraticCurveTo(548, 256, 546, 292);
+          g.quadraticCurveTo(545, 312, 556, groundY);
+          g.stroke();
+          mCirc(g, fanX, fanY, 60, "rgba(190,220,250,0.16)", false);
+          for (i = 0; i < 5; i++) {
+            g.save();
+            g.translate(fanX, fanY);
+            g.rotate(t * 16 + i * 1.257);
+            g.beginPath();
+            g.moveTo(0, -7);
+            g.quadraticCurveTo(23, -16, 17, -43);
+            g.quadraticCurveTo(7, -56, -7, -47);
+            g.quadraticCurveTo(-15, -27, 0, -7);
+            g.closePath();
+            g.fillStyle = "rgba(170,215,250,0.8)"; g.fill();
+            g.strokeStyle = "rgba(35,32,43,0.45)"; g.lineWidth = 2; g.stroke();
+            g.restore();
+          }
+          /* cage: outer ring, inner rings and spokes over the blades */
+          g.strokeStyle = "rgba(235,245,255,0.95)"; g.lineWidth = 4;
+          g.beginPath(); g.arc(fanX, fanY, 60, 0, 6.283); g.stroke();
+          g.strokeStyle = "rgba(220,238,255,0.55)"; g.lineWidth = 1.8;
+          var ringR = [45, 30, 15], ri;
+          for (ri = 0; ri < ringR.length; ri++) {
+            g.beginPath(); g.arc(fanX, fanY, ringR[ri], 0, 6.283); g.stroke();
+          }
+          g.strokeStyle = "rgba(220,238,255,0.35)";
+          for (i = 0; i < 12; i++) {
+            var sa3 = i * Math.PI / 6;
+            g.beginPath();
+            g.moveTo(fanX + Math.cos(sa3) * 10, fanY + Math.sin(sa3) * 10);
+            g.lineTo(fanX + Math.cos(sa3) * 59, fanY + Math.sin(sa3) * 59);
+            g.stroke();
+          }
+          mCirc(g, fanX, fanY, 11, "#4a76b0", true);
+
+          /* breeze streaming from the fan to his face and body,
+             and a little of it spilling past him */
+          g.lineCap = "round";
+          var lanes = [142, 166, 190, 214, 238], li;
+          for (li = 0; li < lanes.length; li++) {
+            for (i = 0; i < 2; i++) {
+              var wp = (t * 1.5 + li * 0.23 + i * 0.5) % 1;
+              var wx = 408 - wp * 168;
+              var wy = lanes[li] + Math.sin(t * 6 + li * 1.7 + i * 3) * 3;
+              g.strokeStyle = "rgba(200,235,255," +
+                (0.85 * Math.sin(wp * Math.PI)) + ")";
+              g.lineWidth = 4;
+              g.beginPath();
+              g.moveTo(wx + 30, wy);
+              g.quadraticCurveTo(wx + 12, wy - 5, wx - 8, wy);
+              g.stroke();
+            }
+          }
+
+          /* the man himself, standing normally, leaning a touch
+             into the fan, eyes closed, enjoying what breeze
+             there is */
+          drawMan(g, mx, groundY, t, {
+            lean: 0.035 + Math.sin(t * 1.8) * 0.012,
+            headTilt: -0.1 + Math.sin(t * 1.8) * 0.03,
+            eyes: "closed", mouth: "smile",
+            hairTilt: -0.05,
+            handL: [-25, -80], handR: [44, -118]
+          });
+
+          /* hair streaming back off the back of his head, rooted
+             in the hair itself */
+          g.lineCap = "round";
+          for (i = 0; i < 3; i++) {
+            var flut2 = Math.sin(t * 11 + i * 1.9) * 3.5;
+            g.strokeStyle = MAN_OUTLINE; g.lineWidth = 7.5;
+            g.beginPath();
+            g.moveTo(mx - 18, 150 + i * 9);
+            g.quadraticCurveTo(mx - 34, 146 + i * 10 + flut2,
+                               mx - 45, 154 + i * 11 + flut2 * 1.4);
+            g.stroke();
+            g.strokeStyle = i === 1 ? MAN_HAIR_HI : MAN_HAIR; g.lineWidth = 4.5;
+            g.beginPath();
+            g.moveTo(mx - 18, 150 + i * 9);
+            g.quadraticCurveTo(mx - 34, 146 + i * 10 + flut2,
+                               mx - 45, 154 + i * 11 + flut2 * 1.4);
+            g.stroke();
+          }
+
+          /* melting ice lolly in his front hand: stick gripped
+             under his fingers, pink bar softening and dripping */
+          var gripX = mx + 44, gripY = groundY - 109;
+          mLine(g, gripX, gripY + 6, gripX + 14, gripY - 26, "#e8c890", 7);
+          g.save();
+          g.translate(gripX + 24, gripY - 48);
+          g.rotate(0.32);
+          mRR(g, -13, -26, 26, 52, 12);
+          g.fillStyle = "#ff5a7a"; g.fill();
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3; g.stroke();
+          mRR(g, -8, -21, 7, 40, 3.5);
+          g.fillStyle = "rgba(255,255,255,0.45)"; g.fill();
+          g.restore();
+          mEll(g, gripX + 3, gripY, 9.5, 6, "#f8a49b", true);
+          /* a drip swelling under the lolly, then falling */
+          var melt = (t * 0.7) % 1;
+          var dripLen = 4 + melt * 12;
+          g.beginPath();
+          g.moveTo(gripX + 12, gripY - 24);
+          g.quadraticCurveTo(gripX + 17, gripY - 24 + dripLen * 0.6,
+                             gripX + 12, gripY - 24 + dripLen);
+          g.quadraticCurveTo(gripX + 7, gripY - 24 + dripLen * 0.6,
+                             gripX + 12, gripY - 24);
+          g.closePath();
+          g.fillStyle = "#ff5a7a"; g.fill();
+          if (melt > 0.55) {
+            var fall2 = (melt - 0.55) / 0.45;
+            mEll(g, gripX + 12 - fall2 * 8,
+                 gripY - 6 + fall2 * fall2 * 104, 4, 6, "#ff5a7a", false);
+          }
+          mEll(g, gripX + 2, groundY + 6, 17, 4.5,
+               "rgba(255,90,122,0.55)", false);
+
+          /* sweat beading on his forehead and flying off
+             backwards in the breeze */
+          mCirc(g, mx + 13, 151, 3.6, "#7fd4ff", true);
+          mCirc(g, mx + 23, 158, 3, "#7fd4ff", true);
+          for (i = 0; i < 4; i++) {
+            var sp3 = (t * 0.9 + i / 4) % 1;
+            g.globalAlpha = 1 - sp3 * 0.75;
+            mEll(g, mx + 10 - sp3 * 66,
+                 142 - sp3 * 20 + sp3 * sp3 * 74, 3.6, 5.6, "#7fd4ff", true);
+          }
+          g.globalAlpha = 1;
+        } else if (scene === "cloud" || scene === "overcast") {
+          cyc = manCycle(t, 9); mx = 92 + cyc * 436;
+          if (scene === "overcast") {
+            g.globalAlpha = 0.75;
+            mCelestial(g, 598, 42, 30, t, false);
+            g.globalAlpha = 1;
+            for (i = 0; i < 5; i++) {
+              mCloud(g, 66 + i * 128 + Math.sin(t * 0.3 + i * 1.7) * 10,
+                     50 + (i % 2) * 18, 200, 80, i % 2 ? "#8b99ad" : "#77879e");
+            }
+            mCloud(g, mx + 16, 102, 230, 76, "#93a3b8");
+          } else {
+            mCelestial(g, Math.min(mx + 152, 556), 76, 36, t, false);
+            mCloud(g, mx + 58, 80, 206, 80, "#eef1f6");
+            mCloud(g, 118 + cyc * 90, 52, 140, 54, "#ffffff");
+          }
+          bob = (0.5 - 0.5 * Math.cos(2 * t * 4.4)) * 3;
+          manShadow(g, mx, groundY, 42);
+          if (scene === "overcast") {
+            drawMan(g, mx, groundY, t, {
+              legMode: "walk", walkPhase: t * 4.4,
+              lean: 0.08, headTilt: 0.14, eyes: "closed", mouth: "o",
+              handL: [-30, -84], swingL: 12, handR: [38, -92]
+            });
+            /* closed umbrella carried normally: hook handle in his front
+               hand (about mx+35, groundY-85), folded canopy hanging below
+               the hand, ferrule tip pointing down and slightly forward */
+            var ux = mx + 35, uy = groundY - 85 - bob;
+            g.beginPath();
+            g.moveTo(ux - 10, uy + 8);
+            g.quadraticCurveTo(ux - 4, uy + 42, ux + 22, uy + 72);
+            g.quadraticCurveTo(ux + 12, uy + 40, ux + 12, uy + 4);
+            g.quadraticCurveTo(ux + 1, uy - 2, ux - 10, uy + 8);
+            g.closePath();
+            g.fillStyle = "#144a7a"; g.fill();
+            g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2.5; g.lineJoin = "round";
+            g.stroke();
+            mLine(g, ux + 1, uy + 4, ux + 13, uy + 46, "rgba(255,255,255,0.35)", 2.5);
+            mLine(g, ux + 22, uy + 72, ux + 26, uy + 82, MAN_OUTLINE, 3.5);
+            mLine(g, ux, uy + 6, ux - 1, uy - 12, MAN_OUTLINE, 4.5);
+            g.strokeStyle = MAN_OUTLINE; g.lineWidth = 4.5; g.lineCap = "round";
+            g.beginPath(); g.arc(ux - 8, uy - 12, 7, 0, Math.PI, true); g.stroke();
+            mEll(g, ux + 3, uy, 9.5, 6, "#f8a49b", true);
+          } else {
+            drawMan(g, mx, groundY, t, {
+              legMode: "walk", walkPhase: t * 4.4,
+              lean: -0.04, headTilt: -0.26, eyes: "open", lookUp: true, mouth: "flat",
+              handL: [-30, -84], swingL: 12, handR: [34, -176]
+            });
+          }
+        } else if (scene === "drizzle") {
+          /* 毛毛雨: no umbrella at all — he strolls slowly, palm turned
+             up to test the fine rain, looking up at the little cloud */
+          cyc = manCycle(t, 11); mx = 92 + cyc * 436;
+          mCelestial(g, 84, 62, 29, t, false);
+          drawRain(g, t, 20, mx - 84, 168, 0.5, 2);
+          mCloud(g, mx + 6, 66, 164, 62, "#cfd8e6");
+          mEll(g, 150, groundY + 10, 46, 7, "rgba(140,190,240,0.55)", false);
+          mEll(g, 470, groundY + 13, 54, 7, "rgba(140,190,240,0.55)", false);
+          drawRipples(g, t, [[150, groundY + 10], [470, groundY + 13]], 0.7);
+          bob = (0.5 - 0.5 * Math.cos(2 * t * 3.9)) * 3;
+          manShadow(g, mx, groundY, 42);
+          var palmY = groundY - 122 - bob + Math.sin(t * 2.6) * 3;
+          drawMan(g, mx, groundY, t, {
+            legMode: "walk", walkPhase: t * 3.9,
+            lean: -0.03, headTilt: -0.34, eyes: "open", lookUp: true,
+            mouth: "smile",
+            handL: [-30, -84], swingL: 12,
+            handR: [56, -132 + Math.sin(t * 2.6) * 3]
+          });
+          /* upturned palm catching drops, with a tiny splash */
+          mEll(g, mx + 56, palmY, 12, 5, "#f8a49b", true);
+          var splash = (t * 1.6) % 1;
+          if (splash < 0.45) {
+            var sa2 = 1 - splash / 0.45;
+            g.strokeStyle = "rgba(190,225,255," + sa2 + ")";
+            g.lineWidth = 2.5; g.lineCap = "round";
+            for (i = -1; i <= 1; i++) {
+              g.beginPath();
+              g.moveTo(mx + 56 + i * 5, palmY - 4);
+              g.lineTo(mx + 56 + i * 11, palmY - 10 - splash * 16);
+              g.stroke();
+            }
+          }
+          mEll(g, mx + 56, palmY - 3, 6, 2.6, "rgba(170,220,255,0.9)", false);
+        } else if (scene === "rain") {
+          /* 落雨: umbrella up the normal way, calm walk under the
+             cloud that follows him, drips falling off the rim */
+          cyc = manCycle(t, 8); mx = 92 + cyc * 436;
+          mCelestial(g, 72, 60, 30, t, false);
+          drawRain(g, t, 58, null, null, 0.8, 3);
+          mCloud(g, mx - 4, 62, 204, 80, "#5a6b84");
+          drawRain(g, t + 0.19, 30, mx - 100, 200, 0.9, 3);
+          mEll(g, 140, groundY + 10, 54, 8, "rgba(140,190,240,0.8)", false);
+          mEll(g, 500, groundY + 13, 62, 8, "rgba(140,190,240,0.8)", false);
+          drawRipples(g, t, [[140, groundY + 10], [500, groundY + 13],
+                              [mx + 70, groundY + 12]], 1);
+          bob = (0.5 - 0.5 * Math.cos(2 * t * 4.4)) * 3;
+          manShadow(g, mx, groundY, 42);
+          mUmbrella(g, mx + 12, groundY - 200 - bob, 84, "#0e6e5a");
+          drawMan(g, mx, groundY, t, {
+            legMode: "walk", walkPhase: t * 4.4, lean: 0.06,
+            eyes: "open", mouth: "smile", hairTilt: 0.03,
+            handL: [-30, -84], swingL: 12, handR: [13, -136]
+          });
+          /* drips sliding off both edges of the canopy */
+          g.strokeStyle = "rgba(190,225,255,0.9)";
+          g.lineWidth = 3; g.lineCap = "round";
+          for (i = 0; i < 4; i++) {
+            var dripP = (t * 1.3 + i * 0.27) % 1;
+            var dripX = mx + 12 + (i % 2 ? 82 : -82);
+            var dripY = groundY - 198 - bob + dripP * 62;
+            g.beginPath();
+            g.moveTo(dripX, dripY);
+            g.lineTo(dripX, dripY + 9);
+            g.stroke();
+          }
+        } else if (scene === "heavyrain") {
+          /* 大雨: the umbrella has blown inside-out into a bowl that
+             fills and spills, floodwater underfoot, and he hops the
+             puddles with spray flying off his feet */
+          cyc = manCycle(t, 5); mx = 92 + cyc * 436;
+          g.globalAlpha = 0.8;
+          mCelestial(g, 70, 58, 29, t, false);
+          g.globalAlpha = 1;
+          drawRain(g, t, 90, null, null, 0.95, 3.5);
+          drawRain(g, t + 0.37, 56, null, null, 0.8, 3);
+          mCloud(g, mx - 6, 56, 244, 96, "#3d4a63");
+          drawRain(g, t + 0.19, 44, mx - 108, 216, 1, 3.5);
+          var hop = Math.pow(Math.max(0, Math.sin(t * 2.7)), 3) * 36;
+          bob = hop > 4 ? 0 : (0.5 + 0.5 * Math.cos(2 * t * 5.7)) * 5;
+          /* floodwater with a wavy surface */
+          g.fillStyle = "rgba(90,160,230,0.55)";
+          g.beginPath();
+          g.moveTo(0, 360); g.lineTo(0, groundY + 15);
+          for (i = 0; i <= 8; i++) {
+            g.quadraticCurveTo(i * 80 + 40,
+              groundY + 7 + Math.sin(t * 5 + i * 1.6) * 4,
+              (i + 1) * 80, groundY + 15);
+          }
+          g.lineTo(640, 360);
+          g.closePath(); g.fill();
+          drawRipples(g, t * 1.7, [[120, groundY + 16], [330, groundY + 18],
+                                    [540, groundY + 15]], 1.2);
+          manShadow(g, mx, groundY, 44 - hop * 0.3);
+          /* shaft from his hand up into the inverted canopy */
+          var canX = mx + 20, canY = groundY - 216 - hop - bob;
+          var flap = Math.sin(t * 9) * 0.13;
+          mLine(g, mx + 17, groundY - 128 - hop, canX, canY + 34,
+                MAN_OUTLINE, 4.5);
+          mUmbrellaInverted(g, canX, canY, 82, "#0e4d4a", flap);
+          drawMan(g, mx, groundY - hop, t, {
+            legMode: hop > 14 ? "tuck" : "run", walkPhase: t * 5.7,
+            lean: 0.2, headTilt: -0.12,
+            eyes: "worried", mouth: "o", hairTilt: 0.1,
+            handL: [-42, -98], swingL: 16, handR: [18, -140]
+          });
+          /* water spilling off the bowl rim in two streams */
+          g.strokeStyle = "rgba(170,220,255,0.9)";
+          g.lineWidth = 4; g.lineCap = "round";
+          for (i = -1; i <= 1; i += 2) {
+            var spillX = canX + i * 80;
+            g.beginPath();
+            g.moveTo(spillX, canY - 40);
+            g.quadraticCurveTo(spillX + i * 8, canY + 16,
+                               spillX + i * 3, canY + 66);
+            g.stroke();
+          }
+          /* splash crowns where the downpour hits the floodwater */
+          g.strokeStyle = "rgba(210,240,255,0.9)";
+          g.lineWidth = 2.5;
+          for (i = 0; i < 12; i++) {
+            var crp = (t * 2.2 + i * 0.31) % 1;
+            var crx = 36 + i * 52 + (i % 3) * 14;
+            var cry = groundY + 16 + (i % 2) * 12;
+            if (crp < 0.6) {
+              var crh = Math.sin(crp / 0.6 * Math.PI) * 13;
+              g.beginPath();
+              g.moveTo(crx - 7, cry);
+              g.lineTo(crx - 3, cry - crh);
+              g.lineTo(crx, cry - crh * 0.45);
+              g.lineTo(crx + 3, cry - crh);
+              g.lineTo(crx + 7, cry);
+              g.stroke();
+            }
+          }
+          /* spray kicked up around his feet in the flood */
+          g.strokeStyle = "rgba(200,235,255,0.95)";
+          g.lineWidth = 3;
+          for (i = 0; i < 10; i++) {
+            var sp2 = (t * 2.6 + i * 0.173) % 1;
+            var sx3 = mx + (i % 2 ? 1 : -1) * (8 + sp2 * 44);
+            var sy3 = groundY + 8 - Math.sin(sp2 * Math.PI) * (16 + (i % 3) * 9);
+            g.beginPath();
+            g.moveTo(sx3, sy3);
+            g.lineTo(sx3 + (i % 2 ? 5 : -5), sy3 - 6);
+            g.stroke();
+          }
+        } else if (scene === "thunder") {
+          /* 雷暴: purple storm sky, a huge bolt strikes the ground
+             right beside him with a flash and an impact burst, and
+             he leaps into the air, hair on end. No umbrella, no
+             floodwater — nothing like the heavy-rain scene. */
+          cyc = manCycle(t, 6.5); mx = 92 + cyc * 436;
+          var tcyc = t % 2.9;
+          var strike = tcyc < 0.95;
+          var flicker = strike ?
+            0.55 + 0.45 * Math.sin(tcyc * 42) * Math.sin(tcyc * 17) : 0;
+          var airborne = tcyc > 0.12 && tcyc < 1.25 ?
+            Math.sin((tcyc - 0.12) / 1.13 * Math.PI) * 64 : 0;
+          mCelestial(g, 74, 58, 30, t, false);
+          drawRain(g, t, 38, null, null, 0.75, 3);
+          mCloud(g, mx + 26, 54, 262, 96, "#2e2448");
+          mCloud(g, mx - 118, 42, 176, 66, "#3d2f5c");
+          mCloud(g, 560 - cyc * 140, 40, 168, 62, "#372a54");
+          /* a smaller distant bolt between the main strikes */
+          if (tcyc > 1.7 && tcyc < 2.1) {
+            g.globalAlpha = 0.75;
+            mBolt(g, Math.max(96, mx - 196), 74, 0.95);
+            g.globalAlpha = 1;
+          }
+          if (strike) {
+            /* whole-sky flash, flickering like real lightning */
+            g.fillStyle = "rgba(255,252,215," +
+              (0.4 * flicker * (1 - tcyc / 0.95 * 0.45)) + ")";
+            g.fillRect(0, 0, 640, 360);
+            /* glowing halo bolt, then the solid bolt on top */
+            g.globalAlpha = 0.35 * flicker + 0.15;
+            mBolt(g, mx + 82, 72, 1.85, "#fff6a8");
+            g.globalAlpha = 0.75 + 0.25 * flicker;
+            mBolt(g, mx + 82, 78, 1.72);
+            mBolt(g, mx + 44, 118, 0.82);
+            g.globalAlpha = 1;
+            /* impact burst where it hits the ground by his feet */
+            var impX = mx + 30, impY = groundY - 8;
+            g.strokeStyle = "rgba(255,240,150,0.95)";
+            g.lineWidth = 4; g.lineCap = "round";
+            for (i = 0; i < 7; i++) {
+              var ia = Math.PI + i * Math.PI / 6;
+              var il = 20 + (i % 3) * 11;
+              g.beginPath();
+              g.moveTo(impX, impY);
+              g.lineTo(impX + Math.cos(ia) * il, impY + Math.sin(ia) * il);
+              g.stroke();
+            }
+            mCirc(g, impX, impY, 9, "#fff6a8", false);
+          }
+          mEll(g, 150, groundY + 12, 52, 8, "rgba(140,170,230,0.6)", false);
+          mEll(g, 512, groundY + 14, 58, 8, "rgba(140,170,230,0.6)", false);
+          drawRipples(g, t, [[150, groundY + 12], [512, groundY + 14]], 0.9);
+          bob = airborne > 2 ? 0 : (0.5 + 0.5 * Math.cos(2 * t * 3.9)) * 5;
+          manShadow(g, mx, groundY, 44 - airborne * 0.32);
+          var shake = airborne > 2 ? 0 : Math.sin(t * 26) * 1.5;
+          drawMan(g, mx + shake, groundY - airborne, t, {
+            legMode: airborne > 8 ? "tuck" : "run", walkPhase: t * 3.9,
+            squash: airborne > 2 ? 1 : 0.92,
+            lean: airborne > 2 ? -0.07 : 0.08,
+            eyes: "scared", mouth: "o",
+            hairSpike: strike || airborne > 2,
+            hairOff: [0, airborne > 2 ? -2 : 0],
+            handL: airborne > 2 ? [-34, -166] : [-38, -94],
+            swingL: airborne > 2 ? 0 : 15,
+            handR: airborne > 2 ? [30, -170] : [38, -96],
+            swingR: airborne > 2 ? 0 : 15
+          });
+          if (strike || airborne > 18) {
+            g.fillStyle = "#ffe93f";
+            g.strokeStyle = MAN_OUTLINE; g.lineWidth = 1.5;
+            g.font = "bold 52px -apple-system, Arial, sans-serif";
+            g.fillText("!", mx + 56, groundY - airborne - 214);
+            g.strokeText("!", mx + 56, groundY - airborne - 214);
+          }
+        } else if (scene === "wind") {
+          cyc = manCycle(t, 7); mx = 150 + cyc * 380;
+          mCelestial(g, 584, 66, 34, t, false);
+          var gustW = 0.5 + 0.5 * Math.sin(t * 1.5);
+          g.strokeStyle = "rgba(255,255,255,0.92)"; g.lineWidth = 4; g.lineCap = "round";
+          for (i = 0; i < 4; i++) {
+            var wy = 84 + i * 56, off = (t * (210 + i * 48) + i * 230) % 840 - 100;
+            g.beginPath();
+            g.moveTo(off, wy);
+            g.quadraticCurveTo(off + 54, wy - 20, off + 98, wy);
+            g.quadraticCurveTo(off + 130, wy + 15, off + 106, wy + 26);
+            g.stroke();
+          }
+          for (i = 0; i < 6; i++) {
+            var fx2 = ((t * (250 + i * 38) + i * 149) % 790) - 75;
+            var fy2 = 76 + i * 40 + Math.sin(t * 7 + i * 2.4) * 17;
+            if (i % 3 === 2) {
+              g.save(); g.translate(fx2, fy2); g.rotate(t * 6 + i);
+              g.fillStyle = "#ffffff"; g.fillRect(-11, -8, 22, 16);
+              g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2.5;
+              g.strokeRect(-11, -8, 22, 16);
+              g.restore();
+            } else {
+              mEll(g, fx2, fy2, 11, 5.5, i % 2 ? "#57a639" : "#ffd94d", true);
+            }
+          }
+          /* tree bending in the gust as he slides past: trunk,
+             branches and canopy all lean together from the same
+             bend, so nothing comes apart; leaves tear off and
+             stream away downwind */
+          var bend = gustW;
+          var treeBaseX = 76;
+          var canopyX = 112 + bend * 42;
+          var canopyY = groundY - 138 + bend * 10;
+          var trunkTopX = canopyX - 12;
+          var trunkTopY = canopyY + 34;
+          var leafDark = manIsDay ? "#2e7d32" : "#1c5a31";
+          var leafMid = manIsDay ? "#43a047" : "#276b3c";
+          var leafHi = manIsDay ? "#66bb6a" : "#35854b";
+          /* tapered trunk curving over with the wind */
+          g.beginPath();
+          g.moveTo(treeBaseX - 10, groundY + 2);
+          g.quadraticCurveTo(treeBaseX - 4 + bend * 14, groundY - 58,
+                             trunkTopX - 4, trunkTopY);
+          g.lineTo(trunkTopX + 5, trunkTopY);
+          g.quadraticCurveTo(treeBaseX + 10 + bend * 18, groundY - 56,
+                             treeBaseX + 11, groundY + 2);
+          g.quadraticCurveTo(treeBaseX, groundY - 5, treeBaseX - 10, groundY + 2);
+          g.closePath();
+          g.fillStyle = "#6b3a1e"; g.fill();
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3; g.lineJoin = "round";
+          g.stroke();
+          /* branches reaching up into the canopy */
+          g.strokeStyle = "#6b3a1e"; g.lineCap = "round";
+          g.lineWidth = 7;
+          g.beginPath();
+          g.moveTo(trunkTopX, trunkTopY + 6);
+          g.quadraticCurveTo(canopyX - 26, canopyY + 22, canopyX - 38, canopyY + 2);
+          g.moveTo(trunkTopX + 2, trunkTopY + 4);
+          g.quadraticCurveTo(canopyX + 8, canopyY + 20, canopyX + 30, canopyY + 4);
+          g.moveTo(trunkTopX + 1, trunkTopY + 2);
+          g.quadraticCurveTo(canopyX - 2, canopyY + 8, canopyX + 2, canopyY - 18);
+          g.stroke();
+          /* one scalloped canopy blob, tilted downwind, drawn
+             over the branch ends so it sits on the trunk */
+          var blobPts = [], bi, ba, br;
+          for (bi = 0; bi < 14; bi++) {
+            ba = bi / 14 * 6.283;
+            br = 1 + 0.13 * Math.sin(ba * 5 + 1.3) +
+                 0.05 * Math.sin(t * 6 + bi * 1.7);
+            blobPts.push([
+              canopyX + Math.cos(ba) * 64 * br,
+              canopyY + Math.sin(ba) * 47 * br + Math.cos(ba) * bend * 9
+            ]);
+          }
+          g.beginPath();
+          var midX = (blobPts[0][0] + blobPts[13][0]) / 2;
+          var midY = (blobPts[0][1] + blobPts[13][1]) / 2;
+          g.moveTo(midX, midY);
+          for (bi = 0; bi < 14; bi++) {
+            var bp1 = blobPts[bi], bp2 = blobPts[(bi + 1) % 14];
+            g.quadraticCurveTo(bp1[0], bp1[1],
+                               (bp1[0] + bp2[0]) / 2, (bp1[1] + bp2[1]) / 2);
+          }
+          g.closePath();
+          g.fillStyle = leafDark; g.fill();
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3.5; g.stroke();
+          /* layered foliage shading inside the canopy */
+          mCirc(g, canopyX - 30, canopyY + 8, 27, leafMid, false);
+          mCirc(g, canopyX + 28, canopyY + 10, 25, leafMid, false);
+          mCirc(g, canopyX - 4, canopyY - 16, 29, leafMid, false);
+          mCirc(g, canopyX - 20, canopyY - 12, 16, leafHi, false);
+          mCirc(g, canopyX + 20, canopyY - 6, 14, leafHi, false);
+          mCirc(g, canopyX + 2, canopyY + 16, 13, leafHi, false);
+          /* leaves ripped off the canopy, streaming downwind */
+          for (i = 0; i < 8; i++) {
+            var lp = (t * 0.5 + i / 8) % 1;
+            var lx3 = canopyX + 34 + lp * 300;
+            var ly3 = canopyY - 6 + (i % 3 - 1) * 26 +
+                      Math.sin(t * 8 + i * 2.1) * 14 - lp * 26;
+            g.save();
+            g.translate(lx3, ly3);
+            g.rotate(t * 7 + i * 1.9);
+            g.globalAlpha = 1 - lp * 0.75;
+            g.beginPath();
+            g.moveTo(-10, 0);
+            g.quadraticCurveTo(0, -7, 11, 0);
+            g.quadraticCurveTo(0, 7, -10, 0);
+            g.closePath();
+            g.fillStyle = i % 3 === 2 ? "#ffd94d" : leafHi; g.fill();
+            g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2; g.stroke();
+            g.restore();
+          }
+          g.globalAlpha = 1;
+          manShadow(g, mx, groundY, 86);
+          drawManBlown(g, mx, groundY, t);
+        } else if (scene === "cold") {
+          cyc = manCycle(t, 12); mx = 92 + cyc * 436;
+          if (!manIsDay) {
+            /* night: moon and stars, never a sun */
+            mMoon(g, 548, 70, 30);
+          } else {
+            mSun(g, 100 + cyc * 120, 72, 32, t, false);
+          }
+          mCloud(g, mx + 90, 56, 168, 64, manIsDay ? "#dfe8f8" : "#5a6b96");
+          var shiver = Math.sin(t * 30) * 2.2;
+          var rub = Math.sin(t * 12) * 7;
+          bob = (0.5 - 0.5 * Math.cos(2 * t * 5.24)) * 2;
+          manShadow(g, mx, groundY, 42);
+          drawMan(g, mx + shiver, groundY, t, {
+            legMode: "shuffle", walkPhase: t * 5.24,
+            squash: 0.9, lean: 0.29, headTilt: 0.3,
+            faceTint: "#e8b8c8", eyes: "squint", mouth: "chatter", icicle: true,
+            handL: [20, -104 + rub], handR: [-2, -94 - rub]
+          });
+          for (i = 0; i < 3; i++) {
+            var bp = (t * 0.8 + i / 3) % 1;
+            g.globalAlpha = 0.75 * (1 - bp);
+            mCirc(g, mx + 52 + bp * 42, groundY - 138 - bp * 14, 6 + bp * 12,
+                  "#ffffff", false);
+          }
+          g.globalAlpha = 1;
+        } else if (scene === "fog") {
+          cyc = manCycle(t, 14); mx = 92 + cyc * 436;
+          g.globalAlpha = 0.55;
+          mCelestial(g, 562, 64, 32, t, false);
+          g.globalAlpha = 1;
+          var glow = g.createRadialGradient(104, 140, 4, 104, 140, 72);
+          glow.addColorStop(0, "rgba(255,224,150,0.95)");
+          glow.addColorStop(1, "rgba(255,224,150,0)");
+          g.fillStyle = glow;
+          g.beginPath(); g.arc(104, 140, 72, 0, 6.283); g.fill();
+          mLine(g, 104, groundY, 104, 148, "#2c3a34", 8);
+          mCirc(g, 104, 138, 14, "#ffe9a8", true);
+          bob = (0.5 - 0.5 * Math.cos(2 * t * 4.49)) * 2;
+          manShadow(g, mx, groundY, 42);
+          var feel = Math.sin(t * 3.2) * 9;
+          drawMan(g, mx, groundY, t, {
+            legMode: "shuffle", walkPhase: t * 4.49,
+            lean: 0.1, headTilt: 0.12, eyes: "squint", mouth: "flat",
+            handL: [42, -116 + feel], handR: [68, -104 - feel]
+          });
+          /* lantern swinging in his front hand */
+          var lx2 = mx + 66, ly2 = groundY - 88 - bob + Math.sin(t * 3.2) * 6;
+          var lglow = g.createRadialGradient(lx2, ly2, 3, lx2, ly2, 52);
+          lglow.addColorStop(0, "rgba(255,224,150,0.9)");
+          lglow.addColorStop(1, "rgba(255,224,150,0)");
+          g.fillStyle = lglow;
+          g.beginPath(); g.arc(lx2, ly2, 52, 0, 6.283); g.fill();
+          mRR(g, lx2 - 11, ly2 - 15, 22, 30, 5);
+          g.fillStyle = "#ffe9a8"; g.fill();
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3; g.stroke();
+          mLine(g, lx2, ly2 - 15, mx + 62, groundY - 104 - bob, MAN_OUTLINE, 3);
+          g.fillStyle = "#ffffff";
+          g.font = "bold 38px -apple-system, Arial, sans-serif";
+          g.fillText("?", mx - 50, groundY - 192 + Math.sin(t * 3) * 5);
+          for (i = 0; i < 5; i++) {
+            var bw2 = 330 + i * 46;
+            var bx2 = ((t * (18 + i * 6) + i * 260) % (640 + bw2)) - bw2;
+            var by2 = 92 + i * 52;
+            g.globalAlpha = 0.5 + (i % 3) * 0.14;
+            mRR(g, bx2, by2, bw2, 42, 21);
+            g.fillStyle = "#eef3ee"; g.fill();
+          }
+          g.globalAlpha = 1;
+          var fogWash = g.createLinearGradient(0, 0, 0, 360);
+          fogWash.addColorStop(0, "rgba(238,243,238,0.14)");
+          fogWash.addColorStop(1, "rgba(238,243,238,0.4)");
+          g.fillStyle = fogWash;
+          g.fillRect(0, 0, 640, 360);
+        } else if (scene === "snow" || scene === "heavysnow") {
+          var heavySnow = scene === "heavysnow";
+          mCelestial(g, 46, 54, 30, t, false);
+          mCloud(g, 190 + Math.sin(t * 0.4) * 16, 58,
+                 heavySnow ? 240 : 186, heavySnow ? 88 : 70,
+                 heavySnow ? "#c9d6e8" : "#ffffff");
+          mCloud(g, 500 - Math.sin(t * 0.33) * 14, 50,
+                 heavySnow ? 220 : 166, heavySnow ? 82 : 62,
+                 heavySnow ? "#d7e2f0" : "#eef4fb");
+          g.fillStyle = "#6b3a1e";
+          g.fillRect(66, groundY - 32, 13, 32);
+          var tier;
+          for (tier = 0; tier < 3; tier++) {
+            var tw2 = 88 - tier * 21, ty = groundY - 28 - tier * 42;
+            g.beginPath();
+            g.moveTo(72 - tw2 / 2, ty); g.lineTo(72, ty - 58); g.lineTo(72 + tw2 / 2, ty);
+            g.closePath();
+            g.fillStyle = "#2e7d5b"; g.fill();
+            g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2.5; g.stroke();
+          }
+          mEll(g, 72, groundY - 144, 19, 7.5, "#ffffff", false);
+          if (!heavySnow) {
+            /* 落雪: building the snowman in one continuous process —
+               roll a big snowball across the ground (it grows as it
+               rolls) to become the body, pat it firm, scoop and shape
+               a small ball beside it, carry that up as the head, pat
+               it on, add scarf / stick arms / carrot, then admire.
+               Nothing pops in or vanishes mid-scene: the big ball is
+               on screen from the first frame to the last. */
+            var smX = 552, bodyR = 36, bodyY = groundY - 32;
+            var headR = 22, headY = groundY - 92;
+            var bp = (t % 10) / 10;
+            var ballX, ballY, ballR, smallX = 482, smallY, smallR = 0;
+            var lean2, tilt2, leg2, squash2 = 1, walkPh = 0;
+            var showSmall = bp >= 0.44, placed = bp >= 0.82;
+            var finishQ = mSmooth(0.82, 0.9, bp);
+            if (bp < 0.36) {
+              /* rolling the big ball: it grows as it travels right */
+              var q1 = mSmooth(0, 0.36, bp);
+              ballX = mMix(238, smX, q1);
+              ballR = mMix(15, bodyR, q1);
+              ballY = groundY - ballR + 4;
+              mx = ballX - ballR - 30;
+              lean2 = 0.24; tilt2 = 0.18; leg2 = "step";
+              walkPh = (ballX - 238) * 0.085;
+            } else if (bp < 0.44) {
+              /* body in place: step back a touch and pat it firm */
+              var q2 = mSmooth(0.36, 0.44, bp);
+              ballX = smX; ballR = bodyR; ballY = bodyY;
+              mx = mMix(486, 470, q2);
+              lean2 = mMix(0.24, 0.1, q2); tilt2 = mMix(0.18, -0.04, q2);
+              leg2 = "shuffle"; walkPh = t * 5;
+            } else if (bp < 0.64) {
+              /* scooping and shaping the small head ball on the
+                 ground beside the body; it grows in his mittens */
+              var q3 = mSmooth(0.44, 0.64, bp);
+              ballX = smX; ballR = bodyR; ballY = bodyY;
+              mx = mMix(470, 430, mSmooth(0.44, 0.5, bp));
+              smallR = mMix(5, headR, q3);
+              smallY = groundY - smallR + 3;
+              lean2 = mMix(0.1, 0.3, mSmooth(0.44, 0.52, bp)) +
+                      Math.sin(t * 7) * 0.02;
+              squash2 = mMix(1, 0.86, mSmooth(0.44, 0.52, bp));
+              tilt2 = 0.28; leg2 = "none";
+            } else if (bp < 0.82) {
+              /* lift the small ball, carry it over, set it on top */
+              ballX = smX; ballR = bodyR; ballY = bodyY;
+              smallR = headR;
+              mx = mMix(430, 478, mSmooth(0.64, 0.8, bp));
+              if (bp < 0.72) {
+                var q4 = mSmooth(0.64, 0.72, bp);
+                smallX = mMix(482, 507, q4);
+                smallY = mMix(groundY - 19, groundY - 104, q4);
+              } else {
+                var q5 = mSmooth(0.72, 0.82, bp);
+                smallX = mMix(507, smX, q5);
+                smallY = mMix(groundY - 104, headY, q5);
+              }
+              lean2 = mMix(0.3, 0.08, mSmooth(0.64, 0.76, bp));
+              squash2 = mMix(0.86, 1, mSmooth(0.64, 0.7, bp));
+              tilt2 = mMix(0.28, -0.08, mSmooth(0.64, 0.76, bp));
+              leg2 = "step"; walkPh = (mx - 430) * 0.11 + 4;
+            } else if (bp < 0.91) {
+              /* patting the head firm; scarf, arms and face finish it */
+              ballX = smX; ballR = bodyR; ballY = bodyY;
+              smallX = smX; smallY = headY; smallR = headR;
+              mx = 478; lean2 = 0.1; tilt2 = -0.05; leg2 = "none";
+            } else {
+              /* step back and clap at the finished snowman */
+              var q6 = mSmooth(0.91, 1, bp);
+              ballX = smX; ballR = bodyR; ballY = bodyY;
+              smallX = smX; smallY = headY; smallR = headR;
+              mx = mMix(478, 442, q6);
+              lean2 = -0.02; tilt2 = -0.16; leg2 = "none";
+            }
+            /* groove the big ball rolled along, left in the snow */
+            if (ballX > 246) {
+              mEll(g, (238 + ballX) / 2, groundY + 9,
+                   (ballX - 238) / 2 + 18, 7, "rgba(150,180,220,0.5)",
+                   false);
+            }
+            manShadow(g, ballX, groundY, ballR + 10);
+            /* the big ball / snowman body — always there */
+            mCirc(g, ballX, ballY, ballR, "#ffffff", true);
+            if (bp < 0.44) {
+              /* snow clumps rotating as it rolls, so the rolling reads */
+              var rollA = (ballX - 238) / 26, ci;
+              g.save();
+              g.beginPath(); g.arc(ballX, ballY, ballR - 2, 0, 6.283);
+              g.clip();
+              for (ci = 0; ci < 4; ci++) {
+                var ca = rollA + ci * 1.57;
+                mEll(g, ballX + Math.cos(ca) * ballR * 0.55,
+                     ballY + Math.sin(ca) * ballR * 0.55,
+                     ballR * 0.3, ballR * 0.18, "rgba(190,210,235,0.8)",
+                     false);
+              }
+              g.restore();
+              /* snow sprayed up where the ball meets the ground */
+              if (bp < 0.36) {
+                for (i = 0; i < 5; i++) {
+                  var spp = (t * 2.6 + i * 0.21) % 1;
+                  mCirc(g, ballX - ballR + 4 - spp * 26,
+                        groundY - 2 - Math.sin(spp * Math.PI) * 14,
+                        2.6, "#ffffff", false);
+                }
+              }
+            }
+            /* small ball while it is still being shaped on the ground
+               (drawn behind him; once lifted it comes in front) */
+            if (showSmall && bp < 0.64) {
+              manShadow(g, smallX, groundY, smallR + 8);
+              mCirc(g, smallX, smallY, smallR, "#ffffff", true);
+              /* scooped snow flying onto the growing ball */
+              for (i = 0; i < 4; i++) {
+                var scp = (t * 1.9 + i * 0.27) % 1;
+                mCirc(g, mMix(smallX - 34, smallX - smallR * 0.4, scp),
+                      mMix(groundY - 4, smallY - smallR * 0.5, scp) -
+                        Math.sin(scp * Math.PI) * 16,
+                      3, "#ffffff", false);
+              }
+            }
+            bob = leg2 === "step" ?
+              (0.5 - 0.5 * Math.cos(2 * walkPh)) * 3 : 0;
+            manShadow(g, mx, groundY, 42);
+            /* convert a world hand target into man-local coords,
+               undoing his lean and crouch so mittens land on target */
+            function snowHand(tx, ty) {
+              var dx = (tx - mx) / 0.92;
+              var dy = (ty - groundY) / (0.92 * squash2);
+              var c = Math.cos(-lean2), sn = Math.sin(-lean2);
+              return [dx * c - dy * sn, dx * sn + dy * c];
+            }
+            var handL2, handR2, mittensAt = null;
+            if (bp < 0.36) {
+              /* both mittens pushing the rolling ball */
+              mittensAt = [[ballX - ballR * 0.92, ballY - ballR * 0.18],
+                           [ballX - ballR * 0.76, ballY + ballR * 0.3]];
+            } else if (bp < 0.44) {
+              var pat0 = Math.sin(t * 9);
+              mittensAt = [[smX - 34, groundY - 56 + Math.max(0, pat0) * 7],
+                           [smX - 18, groundY - 64 + Math.max(0, -pat0) * 7]];
+            } else if (bp < 0.64) {
+              /* hands rolling round the small ball as it grows */
+              var rollH = Math.sin(t * 7);
+              mittensAt = [[smallX - smallR - 1 + rollH * 4, smallY + 3],
+                           [smallX + smallR * 0.35,
+                            smallY - smallR * 0.6 + Math.cos(t * 7) * 4]];
+            } else if (bp < 0.82) {
+              /* cradling the head ball from underneath */
+              mittensAt = [[smallX - smallR * 0.72, smallY + smallR * 0.66],
+                           [smallX + smallR * 0.18, smallY + smallR * 0.8]];
+            } else if (bp < 0.91) {
+              var pat = Math.sin(t * 10);
+              mittensAt = [[smX - 26, headY - 6 + Math.max(0, pat) * 7],
+                           [smX - 9, headY - 14 + Math.max(0, -pat) * 7]];
+            }
+            if (mittensAt) {
+              handL2 = snowHand(mittensAt[0][0], mittensAt[0][1]);
+              handR2 = snowHand(mittensAt[1][0], mittensAt[1][1]);
+            } else {
+              var clap = Math.sin(t * 9) * 7;
+              handL2 = [36 - clap, -112];
+              handR2 = [54 - clap, -104];
+            }
+            drawMan(g, mx, groundY, t, {
+              legMode: leg2, walkPhase: walkPh, squash: squash2,
+              scarf: true, earmuffs: true, mittens: true,
+              lean: lean2, headTilt: tilt2,
+              eyes: "happy", mouth: "smile",
+              handL: handL2, handR: handR2
+            });
+            /* the small ball once lifted: carried, then the head */
+            if (showSmall && bp >= 0.64) {
+              var patSquash = (bp >= 0.82 && bp < 0.91) ?
+                Math.abs(Math.sin(t * 10)) * 2.2 : 0;
+              mEll(g, smallX, smallY + patSquash * 0.5, smallR,
+                   smallR - patSquash, "#ffffff", true);
+            }
+            if (mittensAt) {
+              mEll(g, mittensAt[0][0], mittensAt[0][1], 9, 6.5,
+                   "#c62828", true);
+              mEll(g, mittensAt[1][0], mittensAt[1][1], 9, 6.5,
+                   "#c62828", true);
+            }
+            if (finishQ > 0) {
+              /* finishing touches grow on: stick arms, scarf, face */
+              var armL = 34 * finishQ;
+              mLine(g, smX - 30, groundY - 48,
+                    smX - 30 - armL * 0.8, groundY - 48 - armL * 0.75,
+                    "#6b3a1e", 6);
+              var wave2 = Math.sin(t * 6) * 8 * finishQ;
+              mLine(g, smX + 30, groundY - 48,
+                    smX + 30 + armL * 0.8,
+                    groundY - 48 - armL * 0.75 + wave2, "#6b3a1e", 6);
+              mRR(g, smX - 21 * finishQ, groundY - 74,
+                  42 * finishQ, 12, 6);
+              g.fillStyle = "#1e6fd9"; g.fill();
+              g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2.5; g.stroke();
+              if (finishQ > 0.35) {
+                mCirc(g, smX - 6, headY - 6, 2.8, MAN_OUTLINE, false);
+                mCirc(g, smX + 7, headY - 6, 2.8, MAN_OUTLINE, false);
+                g.beginPath();
+                g.moveTo(smX, headY + 2);
+                g.lineTo(smX + 32 * finishQ, headY + 7);
+                g.lineTo(smX, headY + 10);
+                g.closePath();
+                g.fillStyle = "#ff8c1a"; g.fill();
+                g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2.5; g.stroke();
+              }
+            }
+            /* a soft snow-gust fade over the loop restart, so the
+               finished snowman never just blinks out of existence */
+            var gust = bp > 0.965 ? (bp - 0.965) / 0.035
+                     : bp < 0.035 ? 1 - bp / 0.035 : 0;
+            if (gust > 0) {
+              g.fillStyle = "rgba(255,255,255," + (gust * 0.5) + ")";
+              g.fillRect(0, 0, 640, 360);
+            }
+          } else {
+            /* 落大雪: shovelling properly — blade into the drift in
+               front, lift a load of snow, toss it onto the pile
+               behind, then back for the next scoop */
+            mx = 318;
+            var sp = (t % 3.4) / 3.4;
+            var bladeX, bladeY, gripX, gripY, lean3, load;
+            if (sp < 0.28) {
+              var s1 = mSmooth(0, 0.28, sp);
+              bladeX = mMix(mx + 92, mx + 112, s1);
+              bladeY = mMix(groundY - 16, groundY - 12, s1);
+              gripX = mMix(mx + 26, mx + 38, s1);
+              gripY = mMix(groundY - 114, groundY - 104, s1);
+              lean3 = mMix(0.26, 0.38, s1); load = s1 * 0.5;
+            } else if (sp < 0.52) {
+              var s2 = mSmooth(0.28, 0.52, sp);
+              bladeX = mMix(mx + 112, mx + 84, s2);
+              bladeY = mMix(groundY - 12, groundY - 76, s2);
+              gripX = mMix(mx + 38, mx + 24, s2);
+              gripY = mMix(groundY - 104, groundY - 146, s2);
+              lean3 = mMix(0.38, 0.12, s2); load = 0.5 + s2 * 0.5;
+            } else if (sp < 0.72) {
+              var s3 = mSmooth(0.52, 0.72, sp);
+              bladeX = mMix(mx + 84, mx - 30, s3);
+              bladeY = mMix(groundY - 76, groundY - 188, s3) -
+                       Math.sin(s3 * Math.PI) * 14;
+              gripX = mMix(mx + 24, mx + 28, s3);
+              gripY = mMix(groundY - 146, groundY - 138, s3);
+              lean3 = mMix(0.12, -0.1, s3);
+              load = sp < 0.6 ? 1 : Math.max(0, 1 - (sp - 0.6) / 0.08);
+            } else {
+              var s4 = mSmooth(0.72, 1, sp);
+              bladeX = mMix(mx - 30, mx + 92, s4);
+              bladeY = mMix(groundY - 188, groundY - 16, s4) +
+                       Math.sin(s4 * Math.PI) * 10;
+              gripX = mMix(mx + 28, mx + 26, s4);
+              gripY = mMix(groundY - 138, groundY - 114, s4);
+              lean3 = mMix(-0.1, 0.26, s4); load = 0;
+            }
+            /* cleared patch under his feet, drift ahead, pile behind */
+            mEll(g, mx + 6, groundY + 12, 74, 13, "rgba(120,150,190,0.55)",
+                 false);
+            mEll(g, mx - 118, groundY + 6, 58, 24, "#ffffff", true);
+            mEll(g, mx - 118, groundY - 8, 36, 17, "#ffffff", false);
+            mEll(g, mx + 128, groundY + 8, 88, 30, "#ffffff", true);
+            mEll(g, mx + 104, groundY - 6, 52, 20, "#ffffff", false);
+            bob = 0;
+            manShadow(g, mx, groundY, 42);
+            var lowX = mMix(gripX, bladeX, 0.52);
+            var lowY = mMix(gripY, bladeY, 0.52);
+            drawMan(g, mx, groundY, t, {
+              legMode: "none",
+              scarf: true, earmuffs: true, mittens: true, snowCap: true,
+              lean: lean3, headTilt: lean3 * 0.7,
+              eyes: "squint", mouth: "worried",
+              handL: [(gripX - mx) / 0.92, (gripY - groundY) / 0.92],
+              handR: [(lowX - mx) / 0.92, (lowY - groundY) / 0.92]
+            });
+            /* handle, D-grip, and the blade angled along the handle
+               so it scoops into the drift, never stabbing the ground */
+            mLine(g, gripX, gripY, bladeX, bladeY, "#8a5a2b", 8);
+            g.save();
+            g.translate(gripX, gripY);
+            g.rotate(Math.atan2(bladeY - gripY, bladeX - gripX));
+            mRR(g, -20, -9, 20, 18, 7);
+            g.strokeStyle = "#5a3a1a"; g.lineWidth = 5; g.stroke();
+            g.restore();
+            g.save();
+            g.translate(bladeX, bladeY);
+            g.rotate(Math.atan2(bladeY - gripY, bladeX - gripX));
+            mRR(g, -4, -18, 40, 36, 9);
+            g.fillStyle = "#c62828"; g.fill();
+            g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3; g.stroke();
+            mLine(g, 2, -18, 2, 18, "rgba(255,255,255,0.4)", 3);
+            if (load > 0.05) {
+              mEll(g, 16, -16, 17 * load + 3, 10 * load + 2, "#ffffff",
+                   false);
+              mEll(g, 8, -20, 10 * load + 2, 7 * load + 1.5, "#ffffff",
+                   false);
+            }
+            g.restore();
+            /* snow lip over the blade tip while it bites the drift */
+            if (sp < 0.34) {
+              mEll(g, bladeX + 16, bladeY + 8, 22, 11, "#ffffff", false);
+            }
+            /* mittens gripping the handle */
+            mEll(g, gripX, gripY, 9.5, 6.5, "#c62828", true);
+            mEll(g, lowX, lowY, 9.5, 6.5, "#c62828", true);
+            /* the tossed load arcing onto the pile behind him */
+            if (sp >= 0.58 && sp < 0.92) {
+              for (i = 0; i < 14; i++) {
+                var tp = (sp - 0.58) / 0.34 - i * 0.018;
+                if (tp < 0 || tp > 1) { continue; }
+                var tx2 = mMix(mx - 24, mx - 118 + (i % 5 - 2) * 13, tp);
+                var ty2 = mMix(groundY - 192, groundY - 26, tp) -
+                          Math.sin(tp * Math.PI) * 46;
+                mCirc(g, tx2, ty2, 3 + (i % 3), "#ffffff", false);
+              }
+            }
+          }
+          drawSnowfall(g, t, heavySnow ? 80 : 70);
+          if (heavySnow) { drawSnowfall(g, t + 0.53, 54); }
+        } else if (scene === "night") {
+          cyc = manCycle(t, 12.5); mx = 92 + cyc * 436;
+          var moonX = Math.min(mx + 138, 552), moonY = 82;
+          mCelestial(g, moonX, moonY, 42, t, false);
+          var hr = new Date().getHours();
+          var sleepy = hr >= 23 || hr < 6;
+          bob = sleepy ? (0.5 - 0.5 * Math.cos(2 * t * 5.04)) * 2
+                       : (0.5 - 0.5 * Math.cos(2 * t * 3.13)) * 3;
+          manShadow(g, mx, groundY, 42);
+          if (sleepy) {
+            drawMan(g, mx, groundY, t, {
+              legMode: "shuffle", walkPhase: t * 5.04,
+              lean: 0.08 + Math.sin(t * 1.7) * 0.05, nightcap: true,
+              eyes: "closed", mouth: "flat",
+              handL: [40, -112], handR: [58, -104]
+            });
+            g.fillStyle = "#cfe3ff";
+            for (i = 0; i < 3; i++) {
+              var zp = (t * 0.42 + i / 3) % 1;
+              g.globalAlpha = 0.95 * (1 - zp);
+              g.font = "bold " + Math.round(19 + zp * 24) +
+                "px -apple-system, Arial, sans-serif";
+              g.fillText("Z", mx + 46 + zp * 40, groundY - 192 - zp * 62);
+            }
+            g.globalAlpha = 1;
+          } else {
+            drawMan(g, mx, groundY, t, {
+              legMode: "walk", walkPhase: t * 3.13,
+              lean: -0.03, headTilt: -0.24, nightcap: true,
+              eyes: "open", lookUp: true, mouth: "smile",
+              handL: [-30, -84], swingL: 12, handR: [36, -84], swingR: 12
+            });
+            if ((t % 9) > 7.6) {
+              var shp = (t % 9) - 7.6;
+              var shx = 560 - shp * 190, shy = 42 + shp * 80;
+              mLine(g, shx, shy, shx + 50, shy - 22, "rgba(255,255,255,0.9)", 4);
+              mCirc(g, shx, shy, 4, "#ffffff", false);
+            }
+          }
+        }
+        if (manPreviewIdx >= 0) {
+          var label = "預覽 " + (manPreviewIdx + 1) + "/14 · " +
+            (MAN_LABELS[scene] || scene);
+          g.font = "bold 17px -apple-system, Arial, sans-serif";
+          var labelW = g.measureText(label).width + 22;
+          mRR(g, 640 - labelW - 10, 360 - 38, labelW, 28, 14);
+          g.fillStyle = "rgba(10,16,30,0.72)"; g.fill();
+          g.fillStyle = "#ffffff";
+          g.fillText(label, 640 - labelW + 1, 360 - 18);
+        }
+      }
+      function manFrame(ts) {
+        if (!document.hidden && ts - manLastDraw >= 33) {
+          manLastDraw = ts;
+          drawManScene(ts / 1000);
+        }
+        fxRAF(manFrame);
+      }
+      function startMan() {
+        if (!manCtx || manStarted) { return; }
+        manStarted = true;
+        var hr = new Date().getHours();
+        manIsDay = hr >= 7 && hr < 19;
+        manScene = manIsDay ? "cloud" : "night";
+        manAutoScene = manScene;
+        manAutoIsDay = manIsDay;
+        if (fxReduced) { drawManScene(1.2); }
+        else { fxRAF(manFrame); }
+      }
+
       /* ---------- Fit everything on one screen (iPad) ---------- */
       /* On tablet/desktop widths, if the content is taller than the
          viewport (e.g. iPad landscape 1024x768, or less when the Files
@@ -872,6 +2924,28 @@
       }
 
       el("refreshbtn").onclick = function () { refreshAll(); };
+      if (manCanvas) {
+        manCanvas.onclick = function () {
+          manPreviewIdx++;
+          if (manPreviewIdx >= MAN_PREVIEW.length) {
+            manPreviewIdx = -1;
+            manScene = manAutoScene;
+            manIsDay = manAutoIsDay;
+          } else {
+            manScene = MAN_PREVIEW[manPreviewIdx];
+            /* preview follows the current Shirley day/night too:
+               sun by day, moon and stars by night, in every scene */
+            manIsDay = manAutoIsDay;
+          }
+          if (manCanvas) {
+            manCanvas.setAttribute("aria-label", manPreviewIdx < 0
+              ? "天氣先生：跟 Shirley 天氣。撳動畫可逐個預覽場境"
+              : "天氣先生預覽：" + (MAN_LABELS[manScene] || manScene) +
+                "，第 " + (manPreviewIdx + 1) + " 個，共 14 個。再撳睇下一個");
+          }
+          if (fxReduced) { drawManScene(1.2); }
+        };
+      }
       window.onresize = function () { fxResize(); fitPage(); };
       if (window.addEventListener) {
         window.addEventListener("orientationchange", function () {
@@ -880,6 +2954,7 @@
       }
       tickClock();
       fxResize();
+      startMan();
       fitPage();
       window.setInterval(tickClock, 1000);
       refreshAll();
