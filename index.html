@@ -110,7 +110,6 @@
       #mancanvas {
         display: block; width: 100%; height: auto;
         background: #7fb2d9;
-        cursor: pointer; -webkit-tap-highlight-color: transparent;
       }
 
       .foot {
@@ -142,8 +141,8 @@
           </div>
           <div class="panel manpanel">
             <canvas id="mancanvas" width="640" height="360" role="img"
-              title="撳吓逐個預覽唔同天氣場境"
-              aria-label="天氣先生動畫，撳吓逐個預覽唔同天氣場境"></canvas>
+              title="天氣先生：自動跟 Shirley 嘅時間同天氣轉換場境"
+              aria-label="天氣先生動畫，自動跟 Shirley 嘅時間同天氣轉換場境"></canvas>
           </div>
         </div>
 
@@ -190,6 +189,7 @@
         el("dateline").innerHTML =
           now.getFullYear() + " 年 " + (now.getMonth() + 1) + " 月 " + now.getDate() + " 日 · " +
           WEEKDAYS[now.getDay()];
+        manTimeFallback();
       }
 
       function getJSON(url, onOk, onFail) {
@@ -855,13 +855,10 @@
       var manCanvas = el("mancanvas");
       var manCtx = manCanvas && manCanvas.getContext ? manCanvas.getContext("2d") : null;
       var manScene = "cloud", manIsDay = true;
-      /* Preview: tapping the animation steps through every scene in
-         turn (then back to following Shirley's weather), with the
-         scene name in the corner so each one can be talked about. */
-      var manAutoScene = "cloud", manAutoIsDay = true, manPreviewIdx = -1;
-      var MAN_PREVIEW = ["sun", "hot", "cloud", "overcast", "drizzle",
-        "rain", "heavyrain", "thunder", "wind", "cold", "fog",
-        "snow", "heavysnow", "night"];
+      /* No manual scene switching: the scene always follows Shirley's
+         current time and weather, rechecked every minute. This stamp
+         lets the clock take over day/night if weather data goes stale. */
+      var manLastWeatherAt = 0;
       var manInfo = { temp: null, wind: null, rainProb: null, intensity: 1 };
       var manLastDraw = 0, manStarted = false;
       var MAN_OUTLINE = "#23202b";
@@ -988,28 +985,51 @@
           isDay = hr >= 7 && hr < 19;
         }
         manInfo = info || manInfo;
+        manLastWeatherAt = new Date().getTime();
         var scene = baseScene;
-        if (scene === "sun" || scene === "cloud" || scene === "overcast") {
+        /* Temperature and wind override the plain sky scenes, day or
+           night (a hot night still gets the fan scene); rain, snow,
+           thunder and fog keep their own scenes whatever the readings. */
+        if (scene === "sun" || scene === "cloud" ||
+            scene === "overcast" || scene === "night") {
           if (manInfo.temp != null && manInfo.temp >= 28) { scene = "hot"; }
           else if (manInfo.wind != null && manInfo.wind >= 38) { scene = "wind"; }
-          else if (manInfo.temp != null && manInfo.temp <= 4) { scene = "cold"; }
-        } else if (scene === "night" && manInfo.temp != null && manInfo.temp <= 1) {
-          scene = "cold";
+          else if (scene !== "night" &&
+                   manInfo.temp != null && manInfo.temp <= 4) { scene = "cold"; }
+          else if (scene === "night" &&
+                   manInfo.temp != null && manInfo.temp <= 1) { scene = "cold"; }
         }
-        manAutoScene = scene;
-        manAutoIsDay = isDay;
-        /* day/night always follows Shirley, even while previewing
-           a scene, so the preview shows tonight's/today's version */
+        /* Always applied straight away: the scene follows Shirley's
+           time and weather automatically, nothing to tap. */
+        manScene = scene;
         manIsDay = isDay;
-        if (manPreviewIdx < 0) {
-          manScene = scene;
-          manIsDay = isDay;
-          var tip = manTip(scene, manInfo);
-          if (manCanvas) {
-            manCanvas.setAttribute("aria-label",
-              "天氣先生：" + (MAN_LABELS[scene] || "") + "。" + tip +
-              "。撳動畫可逐個預覽場境");
-          }
+        if (manCanvas) {
+          manCanvas.setAttribute("aria-label",
+            "天氣先生：" + (MAN_LABELS[scene] || "") + "。" +
+            manTip(scene, manInfo) + "。");
+        }
+        if (fxReduced) { drawManScene(1.2); }
+      }
+
+      /* If weather data stops arriving (network down), the clock alone
+         still flips day/night so the sun never shows at night. */
+      function manTimeFallback() {
+        if (!manCtx) { return; }
+        var now = new Date();
+        if (manLastWeatherAt &&
+            now.getTime() - manLastWeatherAt < 15 * 60 * 1000) { return; }
+        var hr = now.getHours();
+        var isDay = hr >= 7 && hr < 19;
+        var scene = manScene;
+        if (!isDay && scene === "sun") { scene = "night"; }
+        if (isDay && scene === "night") { scene = "sun"; }
+        if (scene === manScene && isDay === manIsDay) { return; }
+        manScene = scene;
+        manIsDay = isDay;
+        if (manCanvas) {
+          manCanvas.setAttribute("aria-label",
+            "天氣先生：" + (MAN_LABELS[scene] || "") + "。" +
+            manTip(scene, manInfo) + "。");
         }
         if (fxReduced) { drawManScene(1.2); }
       }
@@ -1621,7 +1641,7 @@
         night:    { sky: ["#060f33", "#12245e", "#2a3a6e"], hill: "#0e1a3d", far: "#22335e",
                     bld: ["#1c2f5e", "#243a72", "#16264e", "#2e447e", "#1a2c58", "#283e6e"],
                     landmark: "#101f42", ground: "#14402e" },
-        /* the clear-sky scene previewed in daytime */
+        /* clear sky shown in daytime (before sunrise data arrives) */
         nightDay: { sky: ["#3a7ac9", "#7fb2d9", "#cfe8f8"], hill: "#4a7a5e", far: "#7a9fc0",
                     bld: ["#5f8fd0", "#8e6fc8", "#d97b8c", "#4a7ac9", "#b85a9e", "#e8a15c"],
                     landmark: "#3a5fa8", ground: "#3f8f3a" }
@@ -2839,16 +2859,6 @@
             }
           }
         }
-        if (manPreviewIdx >= 0) {
-          var label = "預覽 " + (manPreviewIdx + 1) + "/14 · " +
-            (MAN_LABELS[scene] || scene);
-          g.font = "bold 17px -apple-system, Arial, sans-serif";
-          var labelW = g.measureText(label).width + 22;
-          mRR(g, 640 - labelW - 10, 360 - 38, labelW, 28, 14);
-          g.fillStyle = "rgba(10,16,30,0.72)"; g.fill();
-          g.fillStyle = "#ffffff";
-          g.fillText(label, 640 - labelW + 1, 360 - 18);
-        }
       }
       function manFrame(ts) {
         if (!document.hidden && ts - manLastDraw >= 33) {
@@ -2863,8 +2873,6 @@
         var hr = new Date().getHours();
         manIsDay = hr >= 7 && hr < 19;
         manScene = manIsDay ? "cloud" : "night";
-        manAutoScene = manScene;
-        manAutoIsDay = manIsDay;
         if (fxReduced) { drawManScene(1.2); }
         else { fxRAF(manFrame); }
       }
@@ -2924,28 +2932,8 @@
       }
 
       el("refreshbtn").onclick = function () { refreshAll(); };
-      if (manCanvas) {
-        manCanvas.onclick = function () {
-          manPreviewIdx++;
-          if (manPreviewIdx >= MAN_PREVIEW.length) {
-            manPreviewIdx = -1;
-            manScene = manAutoScene;
-            manIsDay = manAutoIsDay;
-          } else {
-            manScene = MAN_PREVIEW[manPreviewIdx];
-            /* preview follows the current Shirley day/night too:
-               sun by day, moon and stars by night, in every scene */
-            manIsDay = manAutoIsDay;
-          }
-          if (manCanvas) {
-            manCanvas.setAttribute("aria-label", manPreviewIdx < 0
-              ? "天氣先生：跟 Shirley 天氣。撳動畫可逐個預覽場境"
-              : "天氣先生預覽：" + (MAN_LABELS[manScene] || manScene) +
-                "，第 " + (manPreviewIdx + 1) + " 個，共 14 個。再撳睇下一個");
-          }
-          if (fxReduced) { drawManScene(1.2); }
-        };
-      }
+      /* The animation has no tap handler on purpose: its scene changes
+         by itself with Shirley's time and weather. */
       window.onresize = function () { fxResize(); fitPage(); };
       if (window.addEventListener) {
         window.addEventListener("orientationchange", function () {
