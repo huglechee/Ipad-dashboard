@@ -112,11 +112,6 @@
         background: #7fb2d9;
       }
 
-      .foot {
-        border-top: 2px solid #22314d; padding-top: 6px; margin-top: 0;
-        color: #8fa3bf; font-size: 13px; line-height: 1.4;
-      }
-      .foot b { color: #b9c7dc; }
     </style>
   </head>
   <body>
@@ -159,10 +154,6 @@
         </div>
       </div>
 
-      <div class="foot">
-        <b>全屏冇白色 bar：</b>用 Safari 開呢頁 → 分享 →「加入主畫面」，之後由主畫面開（喺「檔案」入面開會有白色工具列）。
-        長開：自動鎖定設「永不」、長插電。火車：Beautiful Trains / National Rail；天氣：Open-Meteo。出門前請再確認月台顯示屏。
-      </div>
     </div>
 
     <script>
@@ -850,8 +841,8 @@
          checked every minute with the rest of the board: sun, heat,
          cloud, drizzle, rain (a cloud chases him), thunder, wind,
          cold, fog, snow and night. Temperature and wind speed pick
-         the heat / cold / wind scenes automatically. ES5, throttled
-         to about 30fps, pauses when the page is hidden. */
+         the heat / cold / wind scenes automatically. ES5, redrawn
+         by a plain timer about 25 times a second (see startMan). */
       var manCanvas = el("mancanvas");
       var manCtx = manCanvas && manCanvas.getContext ? manCanvas.getContext("2d") : null;
       var manScene = "cloud", manIsDay = true;
@@ -860,7 +851,7 @@
          lets the clock take over day/night if weather data goes stale. */
       var manLastWeatherAt = 0;
       var manInfo = { temp: null, wind: null, rainProb: null, intensity: 1 };
-      var manLastDraw = 0, manStarted = false;
+      var manStarted = false, manTimer = null, manStartAt = 0;
       var MAN_OUTLINE = "#23202b";
       var MAN_HAIR = "#8a3a1c"; /* reddish-brown hair */
       var MAN_HAIR_HI = "#c05a2c";
@@ -1000,7 +991,8 @@
                    manInfo.temp != null && manInfo.temp <= 1) { scene = "cold"; }
         }
         /* Always applied straight away: the scene follows Shirley's
-           time and weather automatically, nothing to tap. */
+           time and weather automatically, nothing to tap. The timer
+           in startMan redraws it within a frame or two. */
         manScene = scene;
         manIsDay = isDay;
         if (manCanvas) {
@@ -1008,7 +1000,6 @@
             "天氣先生：" + (MAN_LABELS[scene] || "") + "。" +
             manTip(scene, manInfo) + "。");
         }
-        if (fxReduced) { drawManScene(1.2); }
       }
 
       /* If weather data stops arriving (network down), the clock alone
@@ -1031,7 +1022,6 @@
             "天氣先生：" + (MAN_LABELS[scene] || "") + "。" +
             manTip(scene, manInfo) + "。");
         }
-        if (fxReduced) { drawManScene(1.2); }
       }
 
       /* ----- small drawing helpers ----- */
@@ -2860,12 +2850,14 @@
           }
         }
       }
-      function manFrame(ts) {
-        if (!document.hidden && ts - manLastDraw >= 33) {
-          manLastDraw = ts;
-          drawManScene(ts / 1000);
-        }
-        fxRAF(manFrame);
+      /* Driven by a plain timer, not requestAnimationFrame: on the
+         iPad Air 1 (iOS 12) opened full-screen from the home screen,
+         rAF can stall and document.hidden / prefers-reduced-motion
+         can read as "don't animate", which froze him in one frame.
+         Kai wants him moving, so nothing gates this: every tick
+         redraws from the wall clock, about 25 times a second. */
+      function manTick() {
+        drawManScene((new Date().getTime() - manStartAt) / 1000);
       }
       function startMan() {
         if (!manCtx || manStarted) { return; }
@@ -2873,8 +2865,11 @@
         var hr = new Date().getHours();
         manIsDay = hr >= 7 && hr < 19;
         manScene = manIsDay ? "cloud" : "night";
-        if (fxReduced) { drawManScene(1.2); }
-        else { fxRAF(manFrame); }
+        manStartAt = new Date().getTime();
+        manTick();
+        if (manTimer === null) {
+          manTimer = window.setInterval(manTick, 40);
+        }
       }
 
       /* ---------- Fit everything on one screen (iPad) ---------- */
