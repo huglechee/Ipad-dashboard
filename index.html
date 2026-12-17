@@ -1023,16 +1023,22 @@
       }
 
       /* ----- small drawing helpers ----- */
-      function mCirc(g, x, y, r, fill, stroke) {
+      function mCirc(g, x, y, r, fill, stroke, lineWidth) {
         g.beginPath(); g.arc(x, y, r, 0, 6.283);
         if (fill) { g.fillStyle = fill; g.fill(); }
-        if (stroke) { g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3.5; g.stroke(); }
+        if (stroke) {
+          g.strokeStyle = MAN_OUTLINE;
+          g.lineWidth = lineWidth || 3.5; g.stroke();
+        }
       }
-      function mEll(g, x, y, rx, ry, fill, stroke) {
+      function mEll(g, x, y, rx, ry, fill, stroke, lineWidth) {
         g.save(); g.translate(x, y); g.scale(rx, ry);
         g.beginPath(); g.arc(0, 0, 1, 0, 6.283); g.restore();
         if (fill) { g.fillStyle = fill; g.fill(); }
-        if (stroke) { g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3.5; g.stroke(); }
+        if (stroke) {
+          g.strokeStyle = MAN_OUTLINE;
+          g.lineWidth = lineWidth || 3.5; g.stroke();
+        }
       }
       function mLine(g, x1, y1, x2, y2, color, width) {
         g.strokeStyle = color; g.lineWidth = width; g.lineCap = "round";
@@ -1176,10 +1182,234 @@
       function mMix(a, b, q) { return a + (b - a) * q; }
 
       /* ----- the man himself (original character) ----- */
-      /* 90s cel style, drawn from scratch: side profile facing right,
-         big head, long droopy nose, reddish-brown flat-top hair, pink skin,
-         narrow orange-yellow one-piece outfit, long thin limbs.
-         Local coords: feet at (0,0), head centre about (0,-162). */
+      /* MODEL SHEET (locked proportions, 2026-12-16 fine-tune).
+         One character model shared by all 14 scenes: drawMan for the
+         standing/walking poses and drawManBlown for the wind-blown
+         pose both call drawManHead, so the head, nose and hair can
+         never drift between scenes. Local coords: feet at (0,0),
+         head origin (the old hy point) at (0,-162), scale 0.92.
+           total height   hair top -199 to feet 0 (unchanged overall,
+                          so umbrellas, flower, fan and lolly keep
+                          their alignment)
+           head           top -33 to chin +30 rel. head origin,
+                          back -24 to face front +21: longer and
+                          narrower than the old round head, with a
+                          straighter back of skull; the chin is
+                          tucked back in line with the face front
+                          (never hooked forward past the mouth)
+                          and the jaw curves away softly
+           nose           bridge (17,-4) to blunt round tip
+                          (31.5,+16): a big profile nose, now
+                          clearly shorter (tip pulled in ~20%),
+                          still drooping below the eye line
+           eye anchor     (11,-9) and mouth anchor (16,+21) for every
+                          expression; only the shapes change, never
+                          the positions. Ear (-9,+3), brow y -19/-20
+           hair           flat top at -36, straight fringe at x +21
+                          down to -15, back tapering to (-20,+3);
+                          fixed thickness over the skull
+           torso          shoulders +-12 at -133, waist +-13 at -84,
+                          hips +-13.5 at -70, bottom -62
+           anchors        shoulders (-6,-127)/(7,-127),
+                          hips (-4.5,-75)/(5.5,-75), knees y -39
+           limbs          arms and thighs 10 wide, shins 9, hands
+                          8x5, feet heel -5 to pointed toe +20
+           outline        MAN_LINE everywhere on the character, so
+                          head, hair, body and limbs read as one
+                          drawing, not a collage */
+      var MAN_LINE = 2.8;
+      var MAN_LIMB_OUT = 10, MAN_LIMB_IN = 5;
+      var MAN_SHIN_OUT = 9, MAN_SHIN_IN = 4.5;
+
+      /* The head, drawn around its origin (0,0) = (0,-162) standing.
+         Every expression, hat and pair of sunglasses is placed from
+         the locked anchors above. o.hairStream (wind-blown pose
+         only) extends the back edge of the hair into the wind; the
+         cap itself — flat top, fringe, thickness — is identical. */
+      function drawManHead(g, t, o, skin) {
+        /* elongated profile head: straight back of skull, flat-ish
+           top under the hair, big blunt droopy nose, chin tucked
+           back under the mouth with a soft jaw line */
+        g.beginPath();
+        g.moveTo(-7, 28);
+        g.quadraticCurveTo(-21, 24, -23, 6);
+        g.quadraticCurveTo(-24, -16, -15, -30);
+        g.quadraticCurveTo(-2, -34, 13, -33);
+        g.quadraticCurveTo(21, -32, 20, -18);
+        g.quadraticCurveTo(20, -10, 17, -4);
+        g.quadraticCurveTo(23, 0, 28, 6);        /* clearly shorter bridge */
+        g.quadraticCurveTo(34.5, 10, 31.5, 16);  /* blunt round droopy tip */
+        g.quadraticCurveTo(27, 20, 23, 16);      /* underside back to the lip */
+        g.quadraticCurveTo(21.5, 19, 21, 24);    /* lip recessed, chin tucked in */
+        g.quadraticCurveTo(20, 29, 12, 30);      /* rounded chin, no forward hook */
+        g.quadraticCurveTo(2, 31, -7, 28);       /* soft jaw line to the neck */
+        g.closePath();
+        g.fillStyle = skin; g.fill();
+        g.strokeStyle = MAN_OUTLINE; g.lineWidth = MAN_LINE; g.stroke();
+        mCirc(g, -9, 3, 5.5, skin, true, MAN_LINE);   /* ear anchor */
+        mCirc(g, 26.5, 14.5, 1.8, MAN_OUTLINE, false);  /* nostril */
+        g.strokeStyle = MAN_OUTLINE; g.lineCap = "round";
+        /* eyes: every expression centred on the (11,-9) anchor,
+           brow always spanning x 1..17 just above it */
+        if (o.eyes === "closed" || o.eyes === "happy") {
+          g.lineWidth = 3.5;
+          g.beginPath(); g.arc(11, -8, 6, Math.PI * 1.05, Math.PI * 1.95); g.stroke();
+          mLine(g, 1, -19, 17, -20, MAN_HAIR, 4);
+        } else if (o.eyes === "scared") {
+          mEll(g, 11, -9, 7, 9.5, "#ffffff", true, MAN_LINE);
+          mCirc(g, 14.5, -13, 2.6, MAN_OUTLINE, false);
+          mLine(g, 0, -24, 17, -21, MAN_HAIR, 4);
+        } else if (o.eyes === "worried") {
+          mEll(g, 11, -9, 5.5, 7, "#ffffff", true, MAN_LINE);
+          mCirc(g, 14, -12, 2.4, MAN_OUTLINE, false);
+          mLine(g, 1, -20, 17, -15, MAN_HAIR, 4);
+        } else if (o.eyes === "squint") {
+          mLine(g, 4, -9, 18, -9, MAN_OUTLINE, 3.5);
+          mLine(g, 1, -18, 17, -16, MAN_HAIR, 4);
+        } else {
+          mCirc(g, 11, -9 + (o.lookUp ? -2 : 0), 3.2, MAN_OUTLINE, false);
+          mLine(g, 1, -19, 17, -20, MAN_HAIR, 4);
+        }
+        /* mouth: every expression centred on the (16,+21) anchor,
+           tucked under the nose underside and inside the chin */
+        g.lineWidth = 3;
+        if (o.mouth === "o") {
+          mEll(g, 16, 21, 4.5, 6.5, "#8c3b2e", true, MAN_LINE);
+        } else if (o.mouth === "worried") {
+          g.beginPath();
+          g.moveTo(8, 22);
+          g.quadraticCurveTo(12, 17, 16, 22);
+          g.quadraticCurveTo(19, 26, 21.5, 22);
+          g.stroke();
+        } else if (o.mouth === "chatter") {
+          mRR(g, 6.5, 15, 14, 11.5, 3);
+          g.fillStyle = "#ffffff"; g.fill();
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = MAN_LINE; g.stroke();
+          mLine(g, 6.5, 20.75, 20.5, 20.75, MAN_OUTLINE, 2);
+          mLine(g, 11, 15, 11, 26.5, MAN_OUTLINE, 2);
+          mLine(g, 16, 15, 16, 26.5, MAN_OUTLINE, 2);
+        } else if (o.mouth === "flat") {
+          mLine(g, 9, 21, 20.5, 21, MAN_OUTLINE, 3);
+        } else {
+          g.beginPath(); g.arc(11.5, 13, 8, 0.35, Math.PI - 0.7); g.stroke();
+        }
+        if (o.icicle) {
+          /* a round droplet swelling on the nose tip, then dripping */
+          var drip = (t * 0.55) % 1;
+          var dr = 3.5 + drip * 4.5;
+          g.beginPath();
+          g.moveTo(28.5, 17);
+          g.quadraticCurveTo(28.5 + dr, 20 + dr * 0.7, 28.5, 20 + dr * 1.7);
+          g.quadraticCurveTo(28.5 - dr, 20 + dr * 0.7, 28.5, 17);
+          g.closePath();
+          g.fillStyle = "rgba(170,225,255,0.95)"; g.fill();
+          g.strokeStyle = "rgba(35,32,43,0.55)"; g.lineWidth = 1.8; g.stroke();
+          mCirc(g, 28.5 - dr * 0.32, 20 + dr * 0.95, dr * 0.26,
+                "rgba(255,255,255,0.9)", false);
+          if (drip > 0.72) {
+            var fall = (drip - 0.72) / 0.28;
+            mEll(g, 28.5, 38 + fall * fall * 52, 4.2, 6,
+                 "rgba(170,225,255,0.9)", false);
+          }
+        }
+        if (o.nightcap) {
+          /* nightcap seated on the same skull: the dome overlaps the
+             head all the way down to the band, and the floppy tail
+             grows out of the dome, so nothing floats or looks
+             snapped off */
+          var flop = Math.sin(t * 2.2) * 4;
+          g.beginPath();
+          g.moveTo(-23, -11);
+          g.quadraticCurveTo(-24, -34, -11, -46);
+          g.quadraticCurveTo(3, -53, 15, -44);
+          g.quadraticCurveTo(22, -36, 21, -11);
+          g.closePath();
+          g.fillStyle = "#3a4fd8"; g.fill();
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = MAN_LINE; g.stroke();
+          g.beginPath();
+          g.moveTo(-12, -47);
+          g.quadraticCurveTo(-34, -53, -48 + flop, -32);
+          g.quadraticCurveTo(-32, -26, -18, -30);
+          g.quadraticCurveTo(-21, -40, -12, -47);
+          g.closePath();
+          g.fillStyle = "#3a4fd8"; g.fill();
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = MAN_LINE; g.stroke();
+          mCirc(g, -48 + flop, -31, 8, "#ffd94d", true, MAN_LINE);
+          /* band drawn over the seam between cap and forehead */
+          mRR(g, -24, -23, 46, 12, 6);
+          g.fillStyle = "#ffd94d"; g.fill();
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = MAN_LINE; g.stroke();
+        } else {
+          /* reddish-brown flat-top hair, straight fringe, tapered
+             back, fixed thickness over the skull. Any lift/tilt
+             pivots around the scalp (0,-20) and stays small, so the
+             hair always sits on the head. */
+          g.save();
+          var hx = o.hairOff ? o.hairOff[0] : 0;
+          var hyy = o.hairOff ? o.hairOff[1] : 0;
+          g.translate(hx, hyy - 20);
+          if (o.hairTilt) { g.rotate(o.hairTilt); }
+          g.translate(0, 20);
+          g.beginPath();
+          g.moveTo(21, -15);
+          g.lineTo(21, -34);
+          g.lineTo(-16, -36);
+          if (o.hairStream != null) {
+            /* wind-blown pose: the same cap, only the back edge
+               streams and flutters in the wind */
+            var flutter = o.hairStream;
+            g.quadraticCurveTo(-32, -36, -44 + flutter, -27 + flutter * 0.5);
+            g.quadraticCurveTo(-32, -21, -24, -14);
+            g.lineTo(-20, 3);
+          } else {
+            g.quadraticCurveTo(-24, -35, -24, -22);
+            g.lineTo(-20, 3);
+          }
+          g.lineTo(-13, -7);
+          g.quadraticCurveTo(-11, -19, -2, -20);
+          g.quadraticCurveTo(8, -21, 15, -18);
+          g.quadraticCurveTo(19, -16, 21, -15);
+          g.closePath();
+          g.fillStyle = MAN_HAIR; g.fill();
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = MAN_LINE; g.stroke();
+          mLine(g, -13, -30, 16, -29, MAN_HAIR_HI, 4.5);
+          if (o.hairSpike) {
+            /* fright: hair standing on end in stiff spikes, rooted
+               along the same flat top */
+            var spikeX = [-15, -7, 1, 9, 16], si;
+            for (si = 0; si < spikeX.length; si++) {
+              var sxp = spikeX[si];
+              var leanS = (si - 2) * 4.5;
+              g.beginPath();
+              g.moveTo(sxp - 5.5, -33);
+              g.lineTo(sxp + leanS, -62 - (si % 2) * 6);
+              g.lineTo(sxp + 6, -33);
+              g.closePath();
+              g.fillStyle = MAN_HAIR; g.fill();
+              g.strokeStyle = MAN_OUTLINE; g.lineWidth = MAN_LINE; g.stroke();
+            }
+          }
+          if (o.snowCap) { mEll(g, -1, -35, 20, 7, "#ffffff", false); }
+          g.restore();
+        }
+        if (o.sunglasses) {
+          /* lens centred over the eye anchor; the temple arm runs
+             back along the side of the head to the ear, never
+             across the cheek */
+          var sy = o.sunglasses === "forehead" ? -33 : -17;
+          if (o.sunglasses === "forehead") {
+            mLine(g, 1, sy + 8, -14, -20, MAN_OUTLINE, 4);
+          } else {
+            mLine(g, 1, sy + 7, -10, -2, MAN_OUTLINE, 4);
+          }
+          mRR(g, 0, sy, 27, 16, 5);
+          g.fillStyle = "#15151c"; g.fill();
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = MAN_LINE; g.stroke();
+          mLine(g, 6, sy + 12, 13, sy + 3, "rgba(255,255,255,0.75)", 3);
+        }
+        if (o.earmuffs) { mCirc(g, -9, 3, 8.5, "#c62828", true, MAN_LINE); }
+      }
+
       function drawMan(g, cx, feetY, t, o) {
         o = o || {};
         var ph = o.walkPhase != null ? o.walkPhase : t * 7;
@@ -1214,18 +1444,19 @@
         var skin = o.faceTint || "#f8a49b";
         var handFill = o.mittens ? "#c62828" : skin;
 
-        /* back arm, thin, darker orange */
-        mLine(g, -7, -128, handL[0], handL[1], MAN_OUTLINE, 11);
-        mLine(g, -7, -128, handL[0], handL[1], "#e07f00", 6.5);
-        mEll(g, handL[0] + 3, handL[1], 9, 6, handFill, true);
+        /* back arm from the locked shoulder anchor, slim, darker orange */
+        mLine(g, -6, -127, handL[0], handL[1], MAN_OUTLINE, MAN_LIMB_OUT);
+        mLine(g, -6, -127, handL[0], handL[1], "#e07f00", MAN_LIMB_IN);
+        mEll(g, handL[0] + 2.5, handL[1], 7.5, 5, handFill, true, MAN_LINE);
 
         /* Long thin legs on a real gait cycle. Each foot spends its
            stance phase planted, travelling backwards relative to the
            body at a constant rate (matched to how fast the scene
            moves him across the frame, so it does not skate), then
            lifts and swings forwards through the air with the knee
-           bent, toe up ready for the next heel-strike. */
-        var fL = [-11, 0], fR = [12, 0], kL = [-9, -38], kR = [11, -38];
+           bent, toe up ready for the next heel-strike. Hip and knee
+           anchors come from the model sheet in every gait. */
+        var fL = [-11, 0], fR = [12, 0], kL = [-8, -39], kR = [10, -39];
         var footAng = [0, 0];
         function gaitLeg(offset, stride, liftH, stanceFrac) {
           var p = ((ph + offset) % 6.283 + 6.283) % 6.283 / 6.283, q;
@@ -1250,334 +1481,169 @@
           var gR = gaitLeg(Math.PI, stride, liftH, stance);
           fL = [-2 + gL[0], gL[1] + bodyBob];
           fR = [3 + gR[0], gR[1] + bodyBob];
-          kL = [(-5 + fL[0]) / 2 + 4 + gL[2] * kneeBend,
-                -40 - gL[2] * 7 + bodyBob * 0.55];
-          kR = [(6 + fR[0]) / 2 + 4 + gR[2] * kneeBend,
-                -40 - gR[2] * 7 + bodyBob * 0.55];
+          kL = [(-4.5 + fL[0]) / 2 + 3.5 + gL[2] * kneeBend,
+                -39 - gL[2] * 7 + bodyBob * 0.55];
+          kR = [(5.5 + fR[0]) / 2 + 3.5 + gR[2] * kneeBend,
+                -39 - gR[2] * 7 + bodyBob * 0.55];
           footAng = [gL[3], gR[3]];
         } else if (o.legMode === "tuck") {
-          fL = [-18, -24 + bodyBob]; fR = [18, -14 + bodyBob];
-          kL = [4, -48]; kR = [26, -42];
+          fL = [-17, -24 + bodyBob]; fR = [17, -14 + bodyBob];
+          kL = [3, -47]; kR = [24, -41];
           footAng = [0.3, 0.3];
         }
-        mLine(g, -5, -76, kL[0], kL[1], MAN_OUTLINE, 11);
-        mLine(g, 6, -76, kR[0], kR[1], MAN_OUTLINE, 11);
-        mLine(g, -5, -76, kL[0], kL[1], "#e8930c", 6.5);
-        mLine(g, 6, -76, kR[0], kR[1], "#f59b00", 6.5);
-        mLine(g, kL[0], kL[1], fL[0], fL[1] - 3, MAN_OUTLINE, 10);
-        mLine(g, kR[0], kR[1], fR[0], fR[1] - 3, MAN_OUTLINE, 10);
-        mLine(g, kL[0], kL[1], fL[0], fL[1] - 3, "#e8930c", 6);
-        mLine(g, kR[0], kR[1], fR[0], fR[1] - 3, "#f59b00", 6);
-        /* pointed orange feet, same one-piece colour; the foot rolls
-           heel-to-toe through stance and points as it swings through */
+        mLine(g, -4.5, -75, kL[0], kL[1], MAN_OUTLINE, MAN_LIMB_OUT);
+        mLine(g, 5.5, -75, kR[0], kR[1], MAN_OUTLINE, MAN_LIMB_OUT);
+        mLine(g, -4.5, -75, kL[0], kL[1], "#e8930c", MAN_LIMB_IN);
+        mLine(g, 5.5, -75, kR[0], kR[1], "#f59b00", MAN_LIMB_IN);
+        mLine(g, kL[0], kL[1], fL[0], fL[1] - 3, MAN_OUTLINE, MAN_SHIN_OUT);
+        mLine(g, kR[0], kR[1], fR[0], fR[1] - 3, MAN_OUTLINE, MAN_SHIN_OUT);
+        mLine(g, kL[0], kL[1], fL[0], fL[1] - 3, "#e8930c", MAN_SHIN_IN);
+        mLine(g, kR[0], kR[1], fR[0], fR[1] - 3, "#f59b00", MAN_SHIN_IN);
+        /* long pointed orange feet, same one-piece colour; the foot
+           rolls heel-to-toe through stance and points as it swings */
         var feet = [fL, fR], fi;
         for (fi = 0; fi < 2; fi++) {
           g.save();
           g.translate(feet[fi][0], feet[fi][1] - 3);
           g.rotate(footAng[fi]);
           g.beginPath();
-          g.moveTo(-6, -4);
-          g.lineTo(17, 2);
-          g.lineTo(-5, 3);
+          g.moveTo(-5, -4);
+          g.quadraticCurveTo(8, -3, 20, 1.5);
+          g.quadraticCurveTo(8, 3, -4, 3);
           g.closePath();
           g.fillStyle = fi ? "#f59b00" : "#e8930c"; g.fill();
-          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2.5; g.stroke();
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = MAN_LINE; g.stroke();
           g.restore();
         }
 
-        /* narrow one-piece outfit, no collar, no buttons */
+        /* narrow one-piece outfit, no collar, no buttons: slim
+           shoulders, tucked waist, shade panel down the back */
         if (o.jacketFlap) {
           var fl = Math.sin(t * 14) * 7;
           g.beginPath();
-          g.moveTo(-13, -80); g.lineTo(-50, -70 + fl); g.lineTo(-12, -58);
+          g.moveTo(-11, -80); g.lineTo(-46, -70 + fl); g.lineTo(-10, -58);
           g.closePath();
           g.fillStyle = "#ffa200"; g.fill();
-          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3; g.stroke();
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = MAN_LINE; g.stroke();
         }
         g.beginPath();
-        g.moveTo(-14, -134);
-        g.quadraticCurveTo(0, -140, 14, -134);
-        g.quadraticCurveTo(17, -104, 15, -72);
-        g.quadraticCurveTo(0, -65, -15, -72);
-        g.quadraticCurveTo(-17, -104, -14, -134);
+        g.moveTo(-12, -133);
+        g.quadraticCurveTo(0, -139, 12, -133);
+        g.quadraticCurveTo(14.5, -108, 13, -84);
+        g.quadraticCurveTo(13.5, -72, 12, -67);
+        g.quadraticCurveTo(0, -62, -12, -67);
+        g.quadraticCurveTo(-13.5, -72, -13, -84);
+        g.quadraticCurveTo(-14.5, -108, -12, -133);
         g.closePath();
         g.fillStyle = "#ffa200"; g.fill();
-        g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3; g.stroke();
+        g.strokeStyle = MAN_OUTLINE; g.lineWidth = MAN_LINE; g.stroke();
         g.beginPath();
-        g.moveTo(-14, -132);
-        g.quadraticCurveTo(-16, -102, -14, -74);
-        g.lineTo(-6, -72);
-        g.quadraticCurveTo(-8, -104, -6, -136);
+        g.moveTo(-12, -131);
+        g.quadraticCurveTo(-13.5, -102, -12, -70);
+        g.lineTo(-5, -68);
+        g.quadraticCurveTo(-6.5, -102, -5, -135);
         g.closePath();
         g.fillStyle = "rgba(190,100,0,0.45)"; g.fill();
 
-        /* front arm */
-        mLine(g, 8, -128, handR[0], handR[1], MAN_OUTLINE, 11.5);
-        mLine(g, 8, -128, handR[0], handR[1], "#ffa200", 7);
-        mEll(g, handR[0] + 3, handR[1], 9.5, 6, handFill, true);
+        /* front arm from the locked shoulder anchor */
+        mLine(g, 7, -127, handR[0], handR[1], MAN_OUTLINE, MAN_LIMB_OUT);
+        mLine(g, 7, -127, handR[0], handR[1], "#ffa200", MAN_LIMB_IN);
+        mEll(g, handR[0] + 2.5, handR[1], 8, 5, handFill, true, MAN_LINE);
 
         if (o.scarf) {
           var sw2 = Math.sin(t * 5) * 5;
           g.beginPath();
-          g.moveTo(-12, -132); g.lineTo(-46, -104 + sw2); g.lineTo(-32, -94 + sw2);
-          g.lineTo(-2, -122);
+          g.moveTo(-10, -131); g.lineTo(-42, -104 + sw2); g.lineTo(-29, -94 + sw2);
+          g.lineTo(-1, -121);
           g.closePath();
           g.fillStyle = "#c62828"; g.fill();
-          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2.5; g.stroke();
-          mRR(g, -19, -146, 38, 15, 7);
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = MAN_LINE; g.stroke();
+          mRR(g, -17, -145, 34, 14, 7);
           g.fillStyle = "#c62828"; g.fill(); g.stroke();
         }
         if (o.tieFly) {
           var tw = Math.sin(t * 16) * 8;
           g.beginPath();
-          g.moveTo(6, -134); g.lineTo(-46, -126 + tw); g.lineTo(-52, -112 + tw);
-          g.lineTo(0, -120);
+          g.moveTo(5, -133); g.lineTo(-42, -125 + tw); g.lineTo(-48, -111 + tw);
+          g.lineTo(-1, -119);
           g.closePath();
           g.fillStyle = "#c62828"; g.fill();
-          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2.5; g.stroke();
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = MAN_LINE; g.stroke();
         }
 
-        /* head: big, in profile, long nose pointing right */
+        /* head from the shared model, tilting around the neck */
         g.save();
-        g.translate(0, -140);
+        g.translate(0, -138);
         if (o.headTilt) { g.rotate(o.headTilt); }
-        g.translate(0, 140);
-        var hy = -162;
-        g.beginPath();
-        g.moveTo(-8, -134);
-        g.quadraticCurveTo(-25, -140, -26, -160);
-        g.quadraticCurveTo(-27, -184, -12, -192);
-        g.lineTo(15, -194);
-        g.quadraticCurveTo(24, -192, 23, -178);
-        g.quadraticCurveTo(24, -171, 19, -167);
-        g.lineTo(48, -155);               /* long droopy nose */
-        g.quadraticCurveTo(51, -149, 38, -148);
-        g.lineTo(27, -149);
-        g.quadraticCurveTo(32, -142, 25, -138);
-        g.quadraticCurveTo(17, -132, 7, -133);
-        g.closePath();
-        g.fillStyle = skin; g.fill();
-        g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3; g.stroke();
-        mCirc(g, -10, hy + 4, 6, skin, true);
-        mCirc(g, 40, hy + 11, 1.8, MAN_OUTLINE, false);
-        g.strokeStyle = MAN_OUTLINE; g.lineCap = "round";
-        if (o.eyes === "closed" || o.eyes === "happy") {
-          g.lineWidth = 3.5;
-          g.beginPath(); g.arc(11, hy - 6, 6, Math.PI * 1.05, Math.PI * 1.95); g.stroke();
-          mLine(g, 2, hy - 18, 18, hy - 19, MAN_HAIR, 4);
-        } else if (o.eyes === "scared") {
-          mEll(g, 12, hy - 8, 8, 10.5, "#ffffff", true);
-          mCirc(g, 16, hy - 13, 2.6, MAN_OUTLINE, false);
-          mLine(g, 0, hy - 24, 18, hy - 21, MAN_HAIR, 4);
-        } else if (o.eyes === "worried") {
-          mEll(g, 12, hy - 8, 6, 7.5, "#ffffff", true);
-          mCirc(g, 15, hy - 11, 2.4, MAN_OUTLINE, false);
-          mLine(g, 1, hy - 20, 18, hy - 15, MAN_HAIR, 4);
-        } else if (o.eyes === "squint") {
-          mLine(g, 4, hy - 8, 18, hy - 8, MAN_OUTLINE, 3.5);
-          mLine(g, 2, hy - 17, 18, hy - 15, MAN_HAIR, 4);
-        } else {
-          mCirc(g, 12, hy - 8 + (o.lookUp ? -2 : 0), 3.2, MAN_OUTLINE, false);
-          mLine(g, 2, hy - 18, 18, hy - 19, MAN_HAIR, 4);
-        }
-        g.lineWidth = 3;
-        if (o.mouth === "o") {
-          mEll(g, 22, hy + 19, 5.5, 7.5, "#8c3b2e", true);
-        } else if (o.mouth === "worried") {
-          g.beginPath();
-          g.moveTo(12, hy + 22);
-          g.quadraticCurveTo(16, hy + 17, 20, hy + 22);
-          g.quadraticCurveTo(23, hy + 26, 26, hy + 22);
-          g.stroke();
-        } else if (o.mouth === "chatter") {
-          mRR(g, 10, hy + 14, 18, 12, 3);
-          g.fillStyle = "#ffffff"; g.fill();
-          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2.5; g.stroke();
-          mLine(g, 10, hy + 20, 28, hy + 20, MAN_OUTLINE, 2);
-          mLine(g, 16, hy + 14, 16, hy + 26, MAN_OUTLINE, 2);
-          mLine(g, 22, hy + 14, 22, hy + 26, MAN_OUTLINE, 2);
-        } else if (o.mouth === "flat") {
-          mLine(g, 13, hy + 21, 26, hy + 21, MAN_OUTLINE, 3);
-        } else {
-          g.beginPath(); g.arc(15, hy + 12, 9, 0.35, Math.PI - 0.7); g.stroke();
-        }
-        if (o.icicle) {
-          /* a round droplet swelling on the nose tip, then dripping */
-          var drip = (t * 0.55) % 1;
-          var dr = 3.5 + drip * 4.5;
-          g.beginPath();
-          g.moveTo(41, hy + 13);
-          g.quadraticCurveTo(41 + dr, hy + 16 + dr * 0.7, 41, hy + 16 + dr * 1.7);
-          g.quadraticCurveTo(41 - dr, hy + 16 + dr * 0.7, 41, hy + 13);
-          g.closePath();
-          g.fillStyle = "rgba(170,225,255,0.95)"; g.fill();
-          g.strokeStyle = "rgba(35,32,43,0.55)"; g.lineWidth = 1.8; g.stroke();
-          mCirc(g, 41 - dr * 0.32, hy + 16 + dr * 0.95, dr * 0.26,
-                "rgba(255,255,255,0.9)", false);
-          if (drip > 0.72) {
-            var fall = (drip - 0.72) / 0.28;
-            mEll(g, 41, hy + 34 + fall * fall * 52, 4.2, 6,
-                 "rgba(170,225,255,0.9)", false);
-          }
-        }
-        if (o.nightcap) {
-          /* nightcap seated on the skull: the dome overlaps the head
-             all the way down to the band, and the floppy tail grows
-             out of the dome, so nothing floats or looks snapped off */
-          var flop = Math.sin(t * 2.2) * 4;
-          g.beginPath();
-          g.moveTo(-26, hy - 12);
-          g.quadraticCurveTo(-27, hy - 38, -12, hy - 50);
-          g.quadraticCurveTo(4, hy - 58, 17, hy - 48);
-          g.quadraticCurveTo(25, hy - 40, 24, hy - 12);
-          g.closePath();
-          g.fillStyle = "#3a4fd8"; g.fill();
-          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3; g.stroke();
-          g.beginPath();
-          g.moveTo(-14, hy - 52);
-          g.quadraticCurveTo(-38, hy - 58, -52 + flop, hy - 36);
-          g.quadraticCurveTo(-36, hy - 30, -20, hy - 34);
-          g.quadraticCurveTo(-24, hy - 44, -14, hy - 52);
-          g.closePath();
-          g.fillStyle = "#3a4fd8"; g.fill();
-          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3; g.stroke();
-          mCirc(g, -52 + flop, hy - 35, 8.5, "#ffd94d", true);
-          /* band drawn over the seam between cap and forehead */
-          mRR(g, -27, hy - 24, 52, 13, 6);
-          g.fillStyle = "#ffd94d"; g.fill();
-          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2.5; g.stroke();
-        } else {
-          /* reddish-brown flat-top hair, straight fringe, tapered back.
-             Any lift/tilt pivots around the scalp (0, hy-20) and stays
-             small, so the hair always sits on the head. */
-          g.save();
-          var hx = o.hairOff ? o.hairOff[0] : 0;
-          var hyy = o.hairOff ? o.hairOff[1] : 0;
-          g.translate(hx, hyy + hy - 20);
-          if (o.hairTilt) { g.rotate(o.hairTilt); }
-          g.translate(0, -(hy - 20));
-          g.beginPath();
-          g.moveTo(24, hy - 16);
-          g.lineTo(24, hy - 36);
-          g.lineTo(-20, hy - 38);
-          g.quadraticCurveTo(-28, hy - 37, -28, hy - 24);
-          g.lineTo(-25, hy + 2);
-          g.lineTo(-16, hy - 8);
-          g.quadraticCurveTo(-14, hy - 20, -4, hy - 21);
-          g.quadraticCurveTo(8, hy - 22, 15, hy - 19);
-          g.quadraticCurveTo(21, hy - 17, 24, hy - 16);
-          g.closePath();
-          g.fillStyle = MAN_HAIR; g.fill();
-          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2.5; g.stroke();
-          mLine(g, -16, hy - 32, 18, hy - 31, MAN_HAIR_HI, 5);
-          if (o.hairSpike) {
-            /* fright: hair standing on end in stiff spikes */
-            var spikeX = [-19, -9, 1, 11, 20], si;
-            for (si = 0; si < spikeX.length; si++) {
-              var sxp = spikeX[si];
-              var leanS = (si - 2) * 5;
-              g.beginPath();
-              g.moveTo(sxp - 6, hy - 34);
-              g.lineTo(sxp + leanS, hy - 66 - (si % 2) * 7);
-              g.lineTo(sxp + 7, hy - 34);
-              g.closePath();
-              g.fillStyle = MAN_HAIR; g.fill();
-              g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2.5; g.stroke();
-            }
-          }
-          if (o.snowCap) { mEll(g, -2, hy - 38, 24, 8, "#ffffff", false); }
-          g.restore();
-        }
-        if (o.sunglasses) {
-          /* drawn over the hair; the temple arm runs back along the
-             side of the head to the ear, never across the cheek */
-          var sy = o.sunglasses === "forehead" ? hy - 34 : hy - 18;
-          if (o.sunglasses === "forehead") {
-            mLine(g, 2, sy + 8, -17, hy - 22, MAN_OUTLINE, 4);
-          } else {
-            mLine(g, 2, sy + 7, -12, hy - 5, MAN_OUTLINE, 4);
-          }
-          mRR(g, 0, sy, 30, 17, 5);
-          g.fillStyle = "#15151c"; g.fill();
-          g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2.5; g.stroke();
-          mLine(g, 7, sy + 13, 15, sy + 4, "rgba(255,255,255,0.75)", 3);
-        }
-        if (o.earmuffs) { mCirc(g, -10, hy + 4, 9.5, "#c62828", true); }
+        g.translate(0, -24);
+        drawManHead(g, t, o, skin);
         g.restore();
         g.restore();
       }
 
-      /* blown flat by the wind: prone, sliding across the ground */
+      /* blown flat by the wind: prone, sliding across the ground.
+         Same model sheet as the standing pose — same head, nose,
+         hair cap, limb widths, hands and pointed feet; only the
+         pose (and the hair streaming off the back) differs. */
       function drawManBlown(g, cx, groundY, t) {
         var bob = Math.sin(t * 9) * 3, flail = Math.sin(t * 11) * 12;
         g.save();
         g.translate(cx, groundY + bob);
         g.lineJoin = "round";
-        /* trailing legs */
-        mLine(g, -56, -24, -102, -14 + flail * 0.5, MAN_OUTLINE, 11);
-        mLine(g, -56, -24, -102, -14 + flail * 0.5, "#e8930c", 6.5);
-        mLine(g, -102, -14 + flail * 0.5, -138, -26 - flail * 0.4, MAN_OUTLINE, 10);
-        mLine(g, -102, -14 + flail * 0.5, -138, -26 - flail * 0.4, "#e8930c", 6);
-        mLine(g, -52, -14, -94, -4 - flail * 0.4, MAN_OUTLINE, 11);
-        mLine(g, -52, -14, -94, -4 - flail * 0.4, "#f59b00", 6.5);
-        mLine(g, -94, -4 - flail * 0.4, -126, -12 + flail * 0.4, MAN_OUTLINE, 10);
-        mLine(g, -94, -4 - flail * 0.4, -126, -12 + flail * 0.4, "#f59b00", 6);
-        /* horizontal one-piece body */
+        /* trailing legs, same hip-to-knee-to-ankle lengths */
+        mLine(g, -54, -22, -100, -13 + flail * 0.5, MAN_OUTLINE, MAN_LIMB_OUT);
+        mLine(g, -54, -22, -100, -13 + flail * 0.5, "#e8930c", MAN_LIMB_IN);
+        mLine(g, -100, -13 + flail * 0.5, -136, -25 - flail * 0.4, MAN_OUTLINE, MAN_SHIN_OUT);
+        mLine(g, -100, -13 + flail * 0.5, -136, -25 - flail * 0.4, "#e8930c", MAN_SHIN_IN);
+        mLine(g, -50, -12, -92, -3 - flail * 0.4, MAN_OUTLINE, MAN_LIMB_OUT);
+        mLine(g, -50, -12, -92, -3 - flail * 0.4, "#f59b00", MAN_LIMB_IN);
+        mLine(g, -92, -3 - flail * 0.4, -124, -11 + flail * 0.4, MAN_OUTLINE, MAN_SHIN_OUT);
+        mLine(g, -92, -3 - flail * 0.4, -124, -11 + flail * 0.4, "#f59b00", MAN_SHIN_IN);
+        /* the same long pointed feet, trailing behind him */
+        var blownFeet = [[-136, -25 - flail * 0.4, "#e8930c"],
+                         [-124, -11 + flail * 0.4, "#f59b00"]], bfi;
+        for (bfi = 0; bfi < 2; bfi++) {
+          g.save();
+          g.translate(blownFeet[bfi][0], blownFeet[bfi][1]);
+          g.rotate(Math.PI - 0.25);
+          g.beginPath();
+          g.moveTo(-5, -4);
+          g.quadraticCurveTo(8, -3, 20, 1.5);
+          g.quadraticCurveTo(8, 3, -4, 3);
+          g.closePath();
+          g.fillStyle = blownFeet[bfi][2]; g.fill();
+          g.strokeStyle = MAN_OUTLINE; g.lineWidth = MAN_LINE; g.stroke();
+          g.restore();
+        }
+        /* horizontal one-piece body, same slim depth as the torso,
+           shade band along its lower edge */
         g.save(); g.rotate(-0.05);
-        mRR(g, -74, -42, 138, 38, 19);
+        mRR(g, -72, -40, 136, 34, 17);
         g.fillStyle = "#ffa200"; g.fill();
-        g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3; g.stroke();
+        g.save();
+        mRR(g, -72, -40, 136, 34, 17);
+        g.clip();
+        g.fillStyle = "rgba(190,100,0,0.45)";
+        g.fillRect(-72, -16, 136, 10);
         g.restore();
-        /* arms scrabbling forward */
-        mLine(g, 40, -18, 88, -4 + flail * 0.5, MAN_OUTLINE, 11);
-        mLine(g, 40, -18, 88, -4 + flail * 0.5, "#ffa200", 6.5);
-        mEll(g, 94, -4 + flail * 0.5, 10, 6, "#f8a49b", true);
-        mLine(g, 34, -30, 74, -44 - flail * 0.4, MAN_OUTLINE, 11);
-        mLine(g, 34, -30, 74, -44 - flail * 0.4, "#e8930c", 6.5);
-        mEll(g, 80, -44 - flail * 0.4, 9, 6, "#f8a49b", true);
-        /* head raised at the front, nose into the wind */
+        mRR(g, -72, -40, 136, 34, 17);
+        g.strokeStyle = MAN_OUTLINE; g.lineWidth = MAN_LINE; g.stroke();
+        g.restore();
+        /* arms scrabbling forward, same widths and hands */
+        mLine(g, 38, -16, 88, -4 + flail * 0.5, MAN_OUTLINE, MAN_LIMB_OUT);
+        mLine(g, 38, -16, 88, -4 + flail * 0.5, "#ffa200", MAN_LIMB_IN);
+        mEll(g, 94, -4 + flail * 0.5, 8, 5, "#f8a49b", true, MAN_LINE);
+        mLine(g, 32, -28, 74, -44 - flail * 0.4, MAN_OUTLINE, MAN_LIMB_OUT);
+        mLine(g, 32, -28, 74, -44 - flail * 0.4, "#e8930c", MAN_LIMB_IN);
+        mEll(g, 80, -44 - flail * 0.4, 7.5, 5, "#f8a49b", true, MAN_LINE);
+        /* head raised at the front, nose into the wind: the shared
+           model head, squinting and chattering, hair streaming */
         g.save();
         g.translate(76, -52);
-        g.beginPath();
-        g.moveTo(-10, 26);
-        g.quadraticCurveTo(-26, 20, -27, 0);
-        g.quadraticCurveTo(-28, -24, -12, -32);
-        g.lineTo(15, -34);
-        g.quadraticCurveTo(24, -32, 23, -18);
-        g.quadraticCurveTo(24, -11, 19, -7);
-        g.lineTo(48, 5);
-        g.quadraticCurveTo(51, 11, 38, 12);
-        g.lineTo(27, 11);
-        g.quadraticCurveTo(32, 18, 25, 22);
-        g.quadraticCurveTo(16, 28, 4, 27);
-        g.closePath();
-        g.fillStyle = "#f8a49b"; g.fill();
-        g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3; g.stroke();
-        mCirc(g, -10, 4, 6, "#f8a49b", true);
-        mLine(g, 4, -8, 18, -8, MAN_OUTLINE, 3.5);
-        mLine(g, 2, -17, 18, -15, MAN_HAIR, 4);
-        mRR(g, 10, 14, 18, 11, 3);
-        g.fillStyle = "#ffffff"; g.fill();
-        g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2.5; g.stroke();
-        mLine(g, 10, 19.5, 28, 19.5, MAN_OUTLINE, 2);
-        /* hair stays planted on the scalp; only the back edge streams
-           and flutters in the wind */
-        var flutter = Math.sin(t * 13) * 4;
-        g.beginPath();
-        g.moveTo(24, -16);
-        g.lineTo(24, -36);
-        g.lineTo(-20, -38);
-        g.quadraticCurveTo(-36, -40, -48 + flutter, -30 + flutter * 0.5);
-        g.quadraticCurveTo(-36, -24, -28, -18);
-        g.lineTo(-25, 2);
-        g.lineTo(-16, -8);
-        g.quadraticCurveTo(-14, -20, -4, -21);
-        g.quadraticCurveTo(8, -22, 15, -19);
-        g.quadraticCurveTo(21, -17, 24, -16);
-        g.closePath();
-        g.fillStyle = MAN_HAIR; g.fill();
-        g.strokeStyle = MAN_OUTLINE; g.lineWidth = 2.5; g.stroke();
-        mLine(g, -16, -32, 18, -31, MAN_HAIR_HI, 5);
+        drawManHead(g, t, {
+          eyes: "squint", mouth: "chatter",
+          hairStream: Math.sin(t * 13) * 4
+        }, "#f8a49b");
         g.restore();
         g.restore();
       }
@@ -1973,7 +2039,7 @@
           mRR(g, -8, -21, 7, 40, 3.5);
           g.fillStyle = "rgba(255,255,255,0.45)"; g.fill();
           g.restore();
-          mEll(g, gripX + 3, gripY, 9.5, 6, "#f8a49b", true);
+          mEll(g, gripX + 3, gripY, 8, 5, "#f8a49b", true, MAN_LINE);
           /* a drip swelling under the lolly, then falling */
           var melt = (t * 0.7) % 1;
           var dripLen = 4 + melt * 12;
@@ -1995,8 +2061,8 @@
 
           /* sweat beading on his forehead and flying off
              backwards in the breeze */
-          mCirc(g, mx + 13, 151, 3.6, "#7fd4ff", true);
-          mCirc(g, mx + 23, 158, 3, "#7fd4ff", true);
+          mCirc(g, mx + 11, 150, 3.6, "#7fd4ff", true, MAN_LINE);
+          mCirc(g, mx + 18, 157, 3, "#7fd4ff", true, MAN_LINE);
           for (i = 0; i < 4; i++) {
             var sp3 = (t * 0.9 + i / 4) % 1;
             g.globalAlpha = 1 - sp3 * 0.75;
@@ -2046,7 +2112,7 @@
             mLine(g, ux, uy + 6, ux - 1, uy - 12, MAN_OUTLINE, 4.5);
             g.strokeStyle = MAN_OUTLINE; g.lineWidth = 4.5; g.lineCap = "round";
             g.beginPath(); g.arc(ux - 8, uy - 12, 7, 0, Math.PI, true); g.stroke();
-            mEll(g, ux + 3, uy, 9.5, 6, "#f8a49b", true);
+            mEll(g, ux + 3, uy, 8, 5, "#f8a49b", true, MAN_LINE);
           } else {
             drawMan(g, mx, groundY, t, {
               legMode: "walk", walkPhase: t * 4.4,
@@ -2075,7 +2141,7 @@
             handR: [56, -132 + Math.sin(t * 2.6) * 3]
           });
           /* upturned palm catching drops, with a tiny splash */
-          mEll(g, mx + 56, palmY, 12, 5, "#f8a49b", true);
+          mEll(g, mx + 56, palmY, 10.5, 4.5, "#f8a49b", true, MAN_LINE);
           var splash = (t * 1.6) % 1;
           if (splash < 0.45) {
             var sa2 = 1 - splash / 0.45;
@@ -2666,10 +2732,10 @@
                    smallR - patSquash, "#ffffff", true);
             }
             if (mittensAt) {
-              mEll(g, mittensAt[0][0], mittensAt[0][1], 9, 6.5,
-                   "#c62828", true);
-              mEll(g, mittensAt[1][0], mittensAt[1][1], 9, 6.5,
-                   "#c62828", true);
+              mEll(g, mittensAt[0][0], mittensAt[0][1], 8, 5.5,
+                   "#c62828", true, MAN_LINE);
+              mEll(g, mittensAt[1][0], mittensAt[1][1], 8, 5.5,
+                   "#c62828", true, MAN_LINE);
             }
             if (finishQ > 0) {
               /* finishing touches grow on: stick arms, scarf, face */
@@ -2791,8 +2857,8 @@
               mEll(g, bladeX + 16, bladeY + 8, 22, 11, "#ffffff", false);
             }
             /* mittens gripping the handle */
-            mEll(g, gripX, gripY, 9.5, 6.5, "#c62828", true);
-            mEll(g, lowX, lowY, 9.5, 6.5, "#c62828", true);
+            mEll(g, gripX, gripY, 8, 5.5, "#c62828", true, MAN_LINE);
+            mEll(g, lowX, lowY, 8, 5.5, "#c62828", true, MAN_LINE);
             /* the tossed load arcing onto the pile behind him */
             if (sp >= 0.58 && sp < 0.92) {
               for (i = 0; i < 14; i++) {
