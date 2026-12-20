@@ -1418,28 +1418,36 @@
         /* Gait phase: ph = 0 is left heel-strike (left foot planted
            ahead, right foot toeing off behind). Arms swing opposite
            to the same-side leg, so the right hand comes forward as
-           the left foot lands. The body is lowest at double support
-           (legs split) and rises as it passes over the planted foot;
-           running inverts that, dipping at mid-stance instead. */
-        var bobAmp = o.legMode === "walk" || o.legMode === "step" ? 3
+           the left foot lands, lagging the legs a touch (0.4 rad)
+           and rising on a smooth arc at each end of the swing.
+           The body does not bottom out at heel-strike: the bob
+           lags 0.45 rad, so it settles into the down pose just
+           after landing (weight taken on the bent stance knee),
+           then pushes up over the planted foot before the next
+           landing. Running inverts that, dipping at mid-stance. */
+        var bobAmp = o.legMode === "walk" || o.legMode === "step" ? 4.5
                    : o.legMode === "run" ? 5
-                   : o.legMode === "shuffle" ? 2 : 0;
+                   : o.legMode === "shuffle" ? 3 : 0;
         var bodyBob = o.legMode === "run"
           ? (0.5 + 0.5 * Math.cos(2 * ph)) * bobAmp
-          : (0.5 - 0.5 * Math.cos(2 * ph)) * bobAmp;
-        if (o.swingL) { handL = [handL[0] - Math.cos(ph) * o.swingL, handL[1] - Math.abs(Math.cos(ph)) * 2]; }
-        if (o.swingR) { handR = [handR[0] + Math.cos(ph) * o.swingR, handR[1] - Math.abs(Math.cos(ph)) * 2]; }
+          : (0.5 - 0.5 * Math.cos(2 * (ph - 0.45))) * bobAmp;
+        var armCos = Math.cos(ph - 0.4);
+        if (o.swingL) { handL = [handL[0] - armCos * o.swingL, handL[1] - armCos * armCos * 4]; }
+        if (o.swingR) { handR = [handR[0] + armCos * o.swingR, handR[1] - armCos * armCos * 4]; }
         var sc = o.scale || 0.92;
         g.save();
         g.translate(cx, feetY);
         /* slight forward lean and pitch rock while walking, on top of
-           whatever pose lean the scene asked for */
-        var lean = (o.lean || 0) + (bobAmp ? 0.045 + Math.sin(2 * ph) * 0.012 : 0);
+           whatever pose lean the scene asked for; the rock and the
+           sideways weight shift follow the same lagged phase as
+           the bob, so the whole body settles together */
+        var lean = (o.lean || 0) +
+          (bobAmp ? 0.045 + Math.sin(2 * (ph - 0.45)) * 0.016 : 0);
         if (lean) { g.rotate(lean); }
         g.scale(sc, sc * (o.squash || 1));
         /* bob the whole upper body; the feet below compensate so the
            planted foot stays flat on the ground instead of floating */
-        g.translate(bobAmp ? Math.sin(ph) * 1.2 : 0, -bodyBob);
+        g.translate(bobAmp ? Math.sin(ph - 0.45) * 1.6 : 0, -bodyBob);
         g.lineJoin = "round";
         var skin = o.faceTint || "#f8a49b";
         var handFill = o.mittens ? "#c62828" : skin;
@@ -1458,18 +1466,27 @@
            anchors come from the model sheet in every gait. */
         var fL = [-11, 0], fR = [12, 0], kL = [-8, -39], kR = [10, -39];
         var footAng = [0, 0];
+        /* Returns [footX, footY, kneeBend, kneeLift, footAngle].
+           Knee bend and knee lift are separate channels: in swing
+           they rise together (knee drives forward and up), but in
+           stance the knee bends forward to take the weight —
+           peaking early, about 28% into stance, then straightening
+           again for push-off — without the knee itself rising. */
         function gaitLeg(offset, stride, liftH, stanceFrac) {
-          var p = ((ph + offset) % 6.283 + 6.283) % 6.283 / 6.283, q;
+          var p = ((ph + offset) % 6.283 + 6.283) % 6.283 / 6.283, q, bend;
           if (p < stanceFrac) {
             q = p / stanceFrac;
-            return [stride * (1 - 2 * q), 0, Math.sin(q * Math.PI) * 0.12,
+            bend = q < 0.28 ? Math.sin(q / 0.28 * Math.PI / 2)
+                 : q < 0.7 ? Math.cos((q - 0.28) / 0.42 * Math.PI / 2) : 0;
+            bend *= 0.38;
+            return [stride * (1 - 2 * q), 0, bend, bend * 0.3,
                     q < 0.3 ? -0.16 + 0.16 * (q / 0.3)
                             : 0.38 * ((q - 0.3) / 0.7)];
           }
           q = (p - stanceFrac) / (1 - stanceFrac);
           return [-stride + 2 * stride * (1 - Math.cos(Math.PI * q)) / 2,
                   -Math.sin(Math.PI * q) * liftH, Math.sin(Math.PI * q),
-                  0.3 - 0.48 * q];
+                  Math.sin(Math.PI * q), 0.3 - 0.48 * q];
         }
         if (o.legMode === "walk" || o.legMode === "step" ||
             o.legMode === "run" || o.legMode === "shuffle") {
@@ -1482,10 +1499,10 @@
           fL = [-2 + gL[0], gL[1] + bodyBob];
           fR = [3 + gR[0], gR[1] + bodyBob];
           kL = [(-4.5 + fL[0]) / 2 + 3.5 + gL[2] * kneeBend,
-                -39 - gL[2] * 7 + bodyBob * 0.55];
+                -39 - gL[3] * 7 + bodyBob * 0.55];
           kR = [(5.5 + fR[0]) / 2 + 3.5 + gR[2] * kneeBend,
-                -39 - gR[2] * 7 + bodyBob * 0.55];
-          footAng = [gL[3], gR[3]];
+                -39 - gR[3] * 7 + bodyBob * 0.55];
+          footAng = [gL[4], gR[4]];
         } else if (o.legMode === "tuck") {
           fL = [-17, -24 + bodyBob]; fR = [17, -14 + bodyBob];
           kL = [3, -47]; kR = [24, -41];
@@ -1571,10 +1588,15 @@
           g.strokeStyle = MAN_OUTLINE; g.lineWidth = MAN_LINE; g.stroke();
         }
 
-        /* head from the shared model, tilting around the neck */
+        /* head from the shared model, tilting around the neck.
+           While walking it does not ride the torso rigidly: it
+           cancels part of the bob and nods a fraction behind the
+           step, the way a real head stays steadier than the body.
+           Standing poses (bobAmp 0) are untouched. */
         g.save();
-        g.translate(0, -138);
-        if (o.headTilt) { g.rotate(o.headTilt); }
+        g.translate(0, -138 + (bobAmp ? bodyBob * 0.3 : 0));
+        var headRock = bobAmp ? Math.sin(2 * (ph - 0.6)) * 0.02 : 0;
+        if (o.headTilt || headRock) { g.rotate((o.headTilt || 0) + headRock); }
         g.translate(0, -24);
         drawManHead(g, t, o, skin);
         g.restore();
@@ -1885,7 +1907,7 @@
           cyc = manCycle(t, 9); mx = 92 + cyc * 436;
           mCelestial(g, 104 + cyc * 392, 80, 42, t, false);
           mCloud(g, 540 - cyc * 120, 58, 132, 52, "#ffffff");
-          bob = (0.5 - 0.5 * Math.cos(2 * t * 4.4)) * 3;
+          bob = (0.5 - 0.5 * Math.cos(2 * (t * 4.4 - 0.45))) * 4.5;
           manShadow(g, mx, groundY, 42);
           drawHeldFlower(g, mx + 46, groundY - 104 - bob, t);
           drawMan(g, mx, groundY, t, {
@@ -2086,7 +2108,7 @@
             mCloud(g, mx + 58, 80, 206, 80, "#eef1f6");
             mCloud(g, 118 + cyc * 90, 52, 140, 54, "#ffffff");
           }
-          bob = (0.5 - 0.5 * Math.cos(2 * t * 4.4)) * 3;
+          bob = (0.5 - 0.5 * Math.cos(2 * (t * 4.4 - 0.45))) * 4.5;
           manShadow(g, mx, groundY, 42);
           if (scene === "overcast") {
             drawMan(g, mx, groundY, t, {
@@ -2130,11 +2152,11 @@
           mEll(g, 150, groundY + 10, 46, 7, "rgba(140,190,240,0.55)", false);
           mEll(g, 470, groundY + 13, 54, 7, "rgba(140,190,240,0.55)", false);
           drawRipples(g, t, [[150, groundY + 10], [470, groundY + 13]], 0.7);
-          bob = (0.5 - 0.5 * Math.cos(2 * t * 3.9)) * 3;
+          bob = (0.5 - 0.5 * Math.cos(2 * (t * 3.56 - 0.45))) * 4.5;
           manShadow(g, mx, groundY, 42);
           var palmY = groundY - 122 - bob + Math.sin(t * 2.6) * 3;
           drawMan(g, mx, groundY, t, {
-            legMode: "walk", walkPhase: t * 3.9,
+            legMode: "walk", walkPhase: t * 3.56,
             lean: -0.03, headTilt: -0.34, eyes: "open", lookUp: true,
             mouth: "smile",
             handL: [-30, -84], swingL: 12,
@@ -2167,11 +2189,11 @@
           mEll(g, 500, groundY + 13, 62, 8, "rgba(140,190,240,0.8)", false);
           drawRipples(g, t, [[140, groundY + 10], [500, groundY + 13],
                               [mx + 70, groundY + 12]], 1);
-          bob = (0.5 - 0.5 * Math.cos(2 * t * 4.4)) * 3;
+          bob = (0.5 - 0.5 * Math.cos(2 * (t * 4.9 - 0.45))) * 4.5;
           manShadow(g, mx, groundY, 42);
           mUmbrella(g, mx + 12, groundY - 200 - bob, 84, "#0e6e5a");
           drawMan(g, mx, groundY, t, {
-            legMode: "walk", walkPhase: t * 4.4, lean: 0.06,
+            legMode: "walk", walkPhase: t * 4.9, lean: 0.06,
             eyes: "open", mouth: "smile", hairTilt: 0.03,
             handL: [-30, -84], swingL: 12, handR: [13, -136]
           });
@@ -2469,7 +2491,7 @@
           mCloud(g, mx + 90, 56, 168, 64, manIsDay ? "#dfe8f8" : "#5a6b96");
           var shiver = Math.sin(t * 30) * 2.2;
           var rub = Math.sin(t * 12) * 7;
-          bob = (0.5 - 0.5 * Math.cos(2 * t * 5.24)) * 2;
+          bob = (0.5 - 0.5 * Math.cos(2 * (t * 5.24 - 0.45))) * 3;
           manShadow(g, mx, groundY, 42);
           drawMan(g, mx + shiver, groundY, t, {
             legMode: "shuffle", walkPhase: t * 5.24,
@@ -2496,7 +2518,7 @@
           g.beginPath(); g.arc(104, 140, 72, 0, 6.283); g.fill();
           mLine(g, 104, groundY, 104, 148, "#2c3a34", 8);
           mCirc(g, 104, 138, 14, "#ffe9a8", true);
-          bob = (0.5 - 0.5 * Math.cos(2 * t * 4.49)) * 2;
+          bob = (0.5 - 0.5 * Math.cos(2 * (t * 4.49 - 0.45))) * 3;
           manShadow(g, mx, groundY, 42);
           var feel = Math.sin(t * 3.2) * 9;
           drawMan(g, mx, groundY, t, {
@@ -2675,7 +2697,7 @@
               }
             }
             bob = leg2 === "step" ?
-              (0.5 - 0.5 * Math.cos(2 * walkPh)) * 3 : 0;
+              (0.5 - 0.5 * Math.cos(2 * (walkPh - 0.45))) * 4.5 : 0;
             manShadow(g, mx, groundY, 42);
             /* convert a world hand target into man-local coords,
                undoing his lean and crouch so mittens land on target */
@@ -2879,8 +2901,8 @@
           mCelestial(g, moonX, moonY, 42, t, false);
           var hr = new Date().getHours();
           var sleepy = hr >= 23 || hr < 6;
-          bob = sleepy ? (0.5 - 0.5 * Math.cos(2 * t * 5.04)) * 2
-                       : (0.5 - 0.5 * Math.cos(2 * t * 3.13)) * 3;
+          bob = sleepy ? (0.5 - 0.5 * Math.cos(2 * (t * 5.04 - 0.45))) * 3
+                       : (0.5 - 0.5 * Math.cos(2 * (t * 3.13 - 0.45))) * 4.5;
           manShadow(g, mx, groundY, 42);
           if (sleepy) {
             drawMan(g, mx, groundY, t, {
