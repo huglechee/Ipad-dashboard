@@ -733,7 +733,7 @@
           }
           fxCtx.globalAlpha = 1;
         } else if (fxType === "clear" && fxIsDay) {
-          fxCtx.globalAlpha = 0.82 + 0.10 * Math.sin(now / 2600);
+          fxCtx.globalAlpha = 0.82 + 0.10 * mDrift(now / 2600, 1, 0);
           fxCtx.drawImage(glowSprite, w - 430, -300, 620, 620);
           fxCtx.globalAlpha = 1;
           for (i = 0; i < fxParts.length; i++) {
@@ -750,7 +750,7 @@
         } else if (fxType === "clear") {
           for (i = 0; i < fxParts.length; i++) {
             p = fxParts[i];
-            var a = p.alpha * (0.55 + 0.45 * Math.sin(now / 1000 * p.tw + p.phase));
+            var a = p.alpha * (0.55 + 0.45 * mDrift(now / 1000, p.tw, p.phase));
             fxCtx.fillStyle = "rgba(226,238,255," + a + ")";
             fxCtx.beginPath();
             fxCtx.arc(p.x, p.y, p.r, 0, 6.283);
@@ -768,8 +768,8 @@
             fxShoot.life += dt;
             fxShoot.x += fxShoot.vx * dt;
             fxShoot.y += fxShoot.vy * dt;
-            var sa = Math.max(0, 0.85 - fxShoot.life * 1.1);
-            if (sa <= 0) { fxShoot = null; }
+            var sa = 0.85 * mEnvelope(fxShoot.life / 0.77);
+            if (fxShoot.life > 0.77) { fxShoot = null; }
             else {
               fxCtx.strokeStyle = "rgba(230,242,255," + sa + ")";
               fxCtx.lineWidth = 2;
@@ -848,6 +848,7 @@
          current time and weather, rechecked every minute. This stamp
          lets the clock take over day/night if weather data goes stale. */
       var manLastWeatherAt = 0;
+      var manFadeAt = 0; /* scene-change fade-in stamp */
       var manInfo = { temp: null, wind: null, rainProb: null, intensity: 1 };
       var manStarted = false, manTimer = null, manStartAt = 0;
       var MAN_OUTLINE = "#23202b";
@@ -991,6 +992,9 @@
         /* Always applied straight away: the scene follows Shirley's
            time and weather automatically, nothing to tap. The timer
            in startMan redraws it within a frame or two. */
+        if (scene !== manScene || isDay !== manIsDay) {
+          manFadeAt = new Date().getTime();
+        }
         manScene = scene;
         manIsDay = isDay;
         if (manCanvas) {
@@ -1013,6 +1017,7 @@
         if (!isDay && scene === "sun") { scene = "night"; }
         if (isDay && scene === "night") { scene = "sun"; }
         if (scene === manScene && isDay === manIsDay) { return; }
+        manFadeAt = now.getTime();
         manScene = scene;
         manIsDay = isDay;
         if (manCanvas) {
@@ -1181,6 +1186,92 @@
       }
       function mMix(a, b, q) { return a + (b - a) * q; }
 
+      /* ----- easing & timing helpers (2026-12-21, tightened 2026-12-24) -----
+         Traditional-animation timing for every scene, defined once
+         here and shared: slow in / slow out instead of constant
+         speed, a small anticipation (a dip the wrong way) before a
+         reaction, a hold on the reaction, then a settle — so each
+         scene plays as a little act (stroll, notice, react, carry
+         on) rather than an even loop. Kai found the first version
+         too slow, so anticipation and holds are now cut right down
+         (see mBeat / mAnticipate): short prep, fast reaction, a
+         hold just long enough to read, then carry on. The walk
+         cycle itself is NOT eased and the traverse stays linear:
+         stance feet must travel at one constant rate to match how
+         fast he crosses the frame, or they would skate. */
+      function mEaseInCubic(q) { q = mClamp01(q); return q * q * q; }
+      function mEaseOutCubic(q) {
+        q = mClamp01(q); var u = 1 - q; return 1 - u * u * u;
+      }
+      function mEaseInOutCubic(q) {
+        q = mClamp01(q);
+        return q < 0.5 ? 4 * q * q * q
+                       : 1 - Math.pow(-2 * q + 2, 3) / 2;
+      }
+      /* gentle overshoot (~5%) then settle, for pops and landings */
+      function mEaseOutBack(q) {
+        q = mClamp01(q); var u = q - 1;
+        return 1 + 2.2 * u * u * u + 1.2 * u * u;
+      }
+      /* eased progress of x through the segment [a, b] */
+      function mSeg(a, b, x, fn) {
+        var q = mClamp01((x - a) / (b - a));
+        return fn ? fn(q) : q;
+      }
+      /* anticipation inside a segment: progress first pulls back
+         a touch (or at least hesitates) before committing.
+         2026-12-24: the pull-back is shallower (x0.75) and over
+         sooner (first ~28% of the segment, was ~42%), so the
+         main action gets most of the time. */
+      function mAnticipate(q, amt) {
+        q = mClamp01(q);
+        return q - (amt == null ? 0.12 : amt) * 0.75 *
+          Math.sin(Math.PI * Math.min(1, q * 3.6)) * (1 - q);
+      }
+      /* a periodic performance beat: anticipation dip just before
+         `start`, rise (pop with overshoot, or soft slow-in/out
+         when `soft`), HOLD at 1, then release back to 0 and rest
+         for the remainder of the period. Returns about -antic..1. */
+      function mBeat(t, period, start, rise, hold, fall, antic, soft) {
+        /* 2026-12-24 tightening, applied once here for every
+           scene (call sites still pass the old nominal timings):
+           anticipation dip 0.35s -> 0.18s, rise x0.62, hold
+           x0.58, settle/release x0.68. Small actions keep a
+           proportionally small prep, and the freed time goes
+           back to strolling / resting between beats. */
+        rise *= 0.62; hold *= 0.58; fall *= 0.68;
+        var p = ((t % period) + period) % period;
+        var a = antic == null ? 0.12 : antic;
+        if (p < start) {
+          var ap = (p - (start - 0.18)) / 0.18;
+          return ap < 0 ? 0 : -a * Math.sin(Math.PI * mClamp01(ap));
+        }
+        p -= start;
+        if (p < rise) {
+          return soft ? mEaseInOutCubic(p / rise)
+                      : mEaseOutBack(p / rise);
+        }
+        p -= rise;
+        if (p < hold) { return 1; }
+        p -= hold;
+        if (p < fall) { return 1 - mEaseInOutCubic(p / fall); }
+        return 0;
+      }
+      /* oscillation that dwells at each extreme and moves fastest
+         through the middle (cloud drift, sways, twinkles), instead
+         of the even swing of a plain sine. Returns -1..1. */
+      function mDrift(t, speed, phase) {
+        var s = Math.sin(t * (speed == null ? 1 : speed) + (phase || 0));
+        return 2 * mEaseInOutCubic((s + 1) / 2) - 1;
+      }
+      /* fade in / hold / fade out envelope over p in 0..1, for
+         things that appear and vanish (puffs, splashes, streaks)
+         so nothing pops or hard-cuts */
+      function mEnvelope(p) {
+        var s = Math.sin(Math.PI * mClamp01(p));
+        return s * s * (3 - 2 * s);
+      }
+
       /* ----- the man himself (original character) ----- */
       /* MODEL SHEET (locked proportions, 2026-12-16 fine-tune).
          One character model shared by all 14 scenes: drawMan for the
@@ -1296,7 +1387,7 @@
         if (o.icicle) {
           /* a round droplet swelling on the nose tip, then dripping */
           var drip = (t * 0.55) % 1;
-          var dr = 3.5 + drip * 4.5;
+          var dr = 3.5 + mEaseInCubic(drip) * 4.5; /* swells slowly, then stretches */
           g.beginPath();
           g.moveTo(28.5, 17);
           g.quadraticCurveTo(28.5 + dr, 20 + dr * 0.7, 28.5, 20 + dr * 1.7);
@@ -1317,7 +1408,7 @@
              head all the way down to the band, and the floppy tail
              grows out of the dome, so nothing floats or looks
              snapped off */
-          var flop = Math.sin(t * 2.2) * 4;
+          var flop = mDrift(t, 2.2, 0) * 4;
           g.beginPath();
           g.moveTo(-23, -11);
           g.quadraticCurveTo(-24, -34, -11, -46);
@@ -1396,12 +1487,13 @@
           /* lens centred over the eye anchor; the temple arm runs
              back along the side of the head to the ear, never
              across the cheek */
-          var sy = o.sunglasses === "forehead" ? -33 : -17;
-          if (o.sunglasses === "forehead") {
-            mLine(g, 1, sy + 8, -14, -20, MAN_OUTLINE, 4);
-          } else {
-            mLine(g, 1, sy + 7, -10, -2, MAN_OUTLINE, 4);
-          }
+          /* shadesQ slides the glasses forehead (0) to eyes (1),
+             overshoot and all, so putting them on is an action */
+          var sq = o.shadesQ != null ? o.shadesQ
+                 : (o.sunglasses === "forehead" ? 0 : 1);
+          var sy = mMix(-33, -17, sq);
+          mLine(g, 1, sy + 8, mMix(-14, -10, sq), mMix(-20, -2, sq),
+                MAN_OUTLINE, 4);
           mRR(g, 0, sy, 27, 16, 5);
           g.fillStyle = "#15151c"; g.fill();
           g.strokeStyle = MAN_OUTLINE; g.lineWidth = MAN_LINE; g.stroke();
@@ -1536,7 +1628,7 @@
         /* narrow one-piece outfit, no collar, no buttons: slim
            shoulders, tucked waist, shade panel down the back */
         if (o.jacketFlap) {
-          var fl = Math.sin(t * 14) * 7;
+          var fl = mDrift(t, 14, 0) * 7;
           g.beginPath();
           g.moveTo(-11, -80); g.lineTo(-46, -70 + fl); g.lineTo(-10, -58);
           g.closePath();
@@ -1568,7 +1660,7 @@
         mEll(g, handR[0] + 2.5, handR[1], 8, 5, handFill, true, MAN_LINE);
 
         if (o.scarf) {
-          var sw2 = Math.sin(t * 5) * 5;
+          var sw2 = mDrift(t, 5, 0) * 5;
           g.beginPath();
           g.moveTo(-10, -131); g.lineTo(-42, -104 + sw2); g.lineTo(-29, -94 + sw2);
           g.lineTo(-1, -121);
@@ -1579,7 +1671,7 @@
           g.fillStyle = "#c62828"; g.fill(); g.stroke();
         }
         if (o.tieFly) {
-          var tw = Math.sin(t * 16) * 8;
+          var tw = mDrift(t, 16, 0) * 8;
           g.beginPath();
           g.moveTo(5, -133); g.lineTo(-42, -125 + tw); g.lineTo(-48, -111 + tw);
           g.lineTo(-1, -119);
@@ -1608,7 +1700,7 @@
          hair cap, limb widths, hands and pointed feet; only the
          pose (and the hair streaming off the back) differs. */
       function drawManBlown(g, cx, groundY, t) {
-        var bob = Math.sin(t * 9) * 3, flail = Math.sin(t * 11) * 12;
+        var bob = mDrift(t, 9, 0) * 3, flail = mDrift(t, 11, 0) * 12;
         g.save();
         g.translate(cx, groundY + bob);
         g.lineJoin = "round";
@@ -1664,7 +1756,7 @@
         g.translate(76, -52);
         drawManHead(g, t, {
           eyes: "squint", mouth: "chatter",
-          hairStream: Math.sin(t * 13) * 4
+          hairStream: mDrift(t, 13, 0) * 4
         }, "#f8a49b");
         g.restore();
         g.restore();
@@ -1769,7 +1861,7 @@
                        scene === "thunder") ? 0.45 : 1;
           for (i = 0; i < manStars.length; i++) {
             var st = manStars[i];
-            var a = starF * (0.35 + 0.55 * (0.5 + 0.5 * Math.sin(t * 2 + st.p)));
+            var a = starF * (0.35 + 0.55 * (0.5 + 0.5 * mDrift(t, 2, st.p)));
             g.fillStyle = "rgba(255,255,255," + a + ")";
             g.beginPath(); g.arc(st.x, st.y, st.r, 0, 6.283); g.fill();
           }
@@ -1854,13 +1946,15 @@
         for (var i = 0; i < centers.length; i++) {
           for (var k = 0; k < 2; k++) {
             var rp = (t * 0.9 + i * 0.37 + k * 0.5) % 1;
+            /* ripple rings burst out then slow, fading as they go */
+            var rq = mEaseOutCubic(rp);
             g.strokeStyle = "rgba(200,230,255," +
-              ((1 - rp) * 0.75 * (strength || 1)) + ")";
+              (mEaseOutCubic(1 - rp) * 0.75 * (strength || 1)) + ")";
             g.lineWidth = 2.5;
             g.beginPath();
             g.ellipse ? g.ellipse(centers[i][0], centers[i][1],
-              6 + rp * 30, 2 + rp * 7, 0, 0, 6.283)
-              : g.arc(centers[i][0], centers[i][1], 6 + rp * 30, 0, 6.283);
+              6 + rq * 30, 2 + rq * 7, 0, 0, 6.283)
+              : g.arc(centers[i][0], centers[i][1], 6 + rq * 30, 0, 6.283);
             g.stroke();
           }
         }
@@ -1869,13 +1963,13 @@
         for (var i = 0; i < count && i < manFlakes.length; i++) {
           var f = manFlakes[i];
           var y = (f.y + t * f.s) % 385 - 12;
-          var x = f.x + Math.sin(t * 1.6 + f.p) * 16;
+          var x = f.x + mDrift(t, 1.6, f.p) * 16;
           mCirc(g, x, y, f.r, "rgba(255,255,255,0.95)", false);
         }
       }
       /* big flower carried in his hand while he walks and smells it */
       function drawHeldFlower(g, hx, hy, t) {
-        var sway = Math.sin(t * 2.4) * 4;
+        var sway = mDrift(t, 2.4, 0) * 4;
         var fx = hx + 36 + sway, fy = hy - 54;
         g.strokeStyle = "#2e7d32"; g.lineWidth = 5; g.lineCap = "round";
         g.beginPath();
@@ -1885,7 +1979,7 @@
         mEll(g, hx + 8, hy - 2, 13, 6, "#43a047", true);
         var i;
         for (i = 0; i < 6; i++) {
-          var a = i * Math.PI / 3 + Math.sin(t * 2.4) * 0.07;
+          var a = i * Math.PI / 3 + mDrift(t, 2.4, 0) * 0.07;
           mEll(g, fx + Math.cos(a) * 17, fy + Math.sin(a) * 17, 13.5, 10.5,
                i % 2 ? "#ff5a7a" : "#ff7bac", true);
         }
@@ -1904,23 +1998,41 @@
         var i, cyc, mx, bob;
 
         if (scene === "sun") {
+          /* little act: stroll, shades slide down (anticipation
+             lift, overshoot settle), hold, shades back up, then
+             dip in to smell the flower and hold the sniff */
           cyc = manCycle(t, 9); mx = 92 + cyc * 436;
+          var tc9 = t % 9;
+          var shadesQ = mSeg(1.0, 1.45, tc9, mEaseOutBack) -
+                        mSeg(2.9, 3.35, tc9, mEaseInOutCubic);
+          if (tc9 > 0.78 && tc9 < 1.0) {
+            shadesQ -= 0.07 * Math.sin(Math.PI * (tc9 - 0.78) / 0.22);
+          }
+          var sniff = mBeat(t, 9, 4.6, 0.7, 1.6, 0.9, 0.1, true);
           mCelestial(g, 104 + cyc * 392, 80, 42, t, false);
-          mCloud(g, 540 - cyc * 120, 58, 132, 52, "#ffffff");
+          mCloud(g, 540 - mEaseInOutCubic(cyc) * 120 +
+                    mDrift(t, 0.5, 0) * 6, 58, 132, 52, "#ffffff");
           bob = (0.5 - 0.5 * Math.cos(2 * (t * 4.4 - 0.45))) * 4.5;
           manShadow(g, mx, groundY, 42);
           drawHeldFlower(g, mx + 46, groundY - 104 - bob, t);
           drawMan(g, mx, groundY, t, {
             legMode: "walk", walkPhase: t * 4.4,
-            lean: 0.09, headTilt: 0.16, eyes: "happy", mouth: "smile",
-            sunglasses: manIsDay ? "forehead" : null,
+            lean: 0.09 + sniff * 0.02, headTilt: 0.16 + sniff * 0.09,
+            eyes: sniff > 0.35 ? "happy" : "open", mouth: "smile",
+            sunglasses: manIsDay ? (shadesQ > 0.5 ? "eyes" : "forehead")
+                                 : null,
+            shadesQ: manIsDay ? shadesQ : null,
             handL: [-30, -86], swingL: 13, handR: [50, -112]
           });
-          g.strokeStyle = "rgba(255,255,255,0.9)"; g.lineWidth = 3.5; g.lineCap = "round";
+          g.lineWidth = 3.5; g.lineCap = "round";
           for (i = 0; i < 2; i++) {
-            var sy = groundY - 176 - ((t * 24 + i * 20) % 40);
+            var scentP = ((t * 24 + i * 20) % 40) / 40;
+            g.strokeStyle = "rgba(255,255,255," +
+              (0.9 * mEnvelope(scentP)) + ")";
             g.beginPath();
-            g.arc(mx + 66 + Math.sin(t * 3 + i * 2) * 5, sy, 7, Math.PI * 0.9, Math.PI * 1.9);
+            g.arc(mx + 66 + mDrift(t, 3, i * 2) * 5,
+                  groundY - 176 - mEaseOutCubic(scentP) * 40,
+                  7, Math.PI * 0.9, Math.PI * 1.9);
             g.stroke();
           }
         } else if (scene === "hot") {
@@ -1932,11 +2044,13 @@
           mx = 250;
           mCelestial(g, 104, 66, manIsDay ? 46 : 34, t, true);
           /* heat shimmer rising in the background */
-          g.strokeStyle = "rgba(255,150,90,0.32)";
           g.lineWidth = 4; g.lineCap = "round";
           for (i = 0; i < 3; i++) {
             var hx2 = 128 + i * 44;
-            var hy3 = 302 - ((t * 34 + i * 27) % 58);
+            var shimP = ((t * 34 + i * 27) % 58) / 58;
+            var hy3 = 302 - mEaseOutCubic(shimP) * 58;
+            g.strokeStyle = "rgba(255,150,90," +
+              (0.32 * mEnvelope(shimP)) + ")";
             g.beginPath();
             g.moveTo(hx2, hy3);
             g.quadraticCurveTo(hx2 + 8, hy3 - 12, hx2, hy3 - 24);
@@ -2009,7 +2123,7 @@
               var wx = 408 - wp * 168;
               var wy = lanes[li] + Math.sin(t * 6 + li * 1.7 + i * 3) * 3;
               g.strokeStyle = "rgba(200,235,255," +
-                (0.85 * Math.sin(wp * Math.PI)) + ")";
+                (0.85 * mEnvelope(wp)) + ")";
               g.lineWidth = 4;
               g.beginPath();
               g.moveTo(wx + 30, wy);
@@ -2021,9 +2135,12 @@
           /* the man himself, standing normally, leaning a touch
              into the fan, eyes closed, enjoying what breeze
              there is */
+          /* he leans into the breeze in beats: pull back a touch,
+             sink in, hold, ease off — not an even sway */
+          var bask = mBeat(t, 4.8, 0.9, 0.9, 2.0, 1.1, 0.12, true);
           drawMan(g, mx, groundY, t, {
-            lean: 0.035 + Math.sin(t * 1.8) * 0.012,
-            headTilt: -0.1 + Math.sin(t * 1.8) * 0.03,
+            lean: 0.02 + bask * 0.035 + mDrift(t, 1.8, 0) * 0.006,
+            headTilt: -0.04 - bask * 0.12 + mDrift(t, 1.8, 0) * 0.015,
             eyes: "closed", mouth: "smile",
             hairTilt: -0.05,
             handL: [-25, -80], handR: [44, -118]
@@ -2033,7 +2150,7 @@
              in the hair itself */
           g.lineCap = "round";
           for (i = 0; i < 3; i++) {
-            var flut2 = Math.sin(t * 11 + i * 1.9) * 3.5;
+            var flut2 = mDrift(t, 11, i * 1.9) * 3.5;
             g.strokeStyle = MAN_OUTLINE; g.lineWidth = 7.5;
             g.beginPath();
             g.moveTo(mx - 18, 150 + i * 9);
@@ -2064,7 +2181,7 @@
           mEll(g, gripX + 3, gripY, 8, 5, "#f8a49b", true, MAN_LINE);
           /* a drip swelling under the lolly, then falling */
           var melt = (t * 0.7) % 1;
-          var dripLen = 4 + melt * 12;
+          var dripLen = 4 + mEaseInCubic(melt) * 12; /* slow swell, fast stretch */
           g.beginPath();
           g.moveTo(gripX + 12, gripY - 24);
           g.quadraticCurveTo(gripX + 17, gripY - 24 + dripLen * 0.6,
@@ -2087,8 +2204,8 @@
           mCirc(g, mx + 18, 157, 3, "#7fd4ff", true, MAN_LINE);
           for (i = 0; i < 4; i++) {
             var sp3 = (t * 0.9 + i / 4) % 1;
-            g.globalAlpha = 1 - sp3 * 0.75;
-            mEll(g, mx + 10 - sp3 * 66,
+            g.globalAlpha = 1 - mEaseInCubic(sp3) * 0.75;
+            mEll(g, mx + 10 - mEaseOutCubic(sp3) * 66,
                  142 - sp3 * 20 + sp3 * sp3 * 74, 3.6, 5.6, "#7fd4ff", true);
           }
           g.globalAlpha = 1;
@@ -2099,7 +2216,7 @@
             mCelestial(g, 598, 42, 30, t, false);
             g.globalAlpha = 1;
             for (i = 0; i < 5; i++) {
-              mCloud(g, 66 + i * 128 + Math.sin(t * 0.3 + i * 1.7) * 10,
+              mCloud(g, 66 + i * 128 + mDrift(t, 0.3, i * 1.7) * 10,
                      50 + (i % 2) * 18, 200, 80, i % 2 ? "#8b99ad" : "#77879e");
             }
             mCloud(g, mx + 16, 102, 230, 76, "#93a3b8");
@@ -2111,9 +2228,13 @@
           bob = (0.5 - 0.5 * Math.cos(2 * (t * 4.4 - 0.45))) * 4.5;
           manShadow(g, mx, groundY, 42);
           if (scene === "overcast") {
+            /* beat: trudge along, then glance up at the grey sky
+               worried, hold it, and sink back to trudging */
+            var worry = mBeat(t, 9, 2.0, 0.7, 1.8, 0.9, 0.12, true);
             drawMan(g, mx, groundY, t, {
               legMode: "walk", walkPhase: t * 4.4,
-              lean: 0.08, headTilt: 0.14, eyes: "closed", mouth: "o",
+              lean: 0.08 - worry * 0.03, headTilt: 0.14 - worry * 0.3,
+              eyes: worry > 0.45 ? "worried" : "closed", mouth: "o",
               handL: [-30, -84], swingL: 12, handR: [38, -92]
             });
             /* closed umbrella carried normally: hook handle in his front
@@ -2136,10 +2257,17 @@
             g.beginPath(); g.arc(ux - 8, uy - 12, 7, 0, Math.PI, true); g.stroke();
             mEll(g, ux + 3, uy, 8, 5, "#f8a49b", true, MAN_LINE);
           } else {
+            /* beat: stroll, notice the cloud, head and hand go up
+               ("噢"), hold, then relax back to the stroll */
+            var lookUpQ = mBeat(t, 9, 1.4, 0.8, 2.4, 1.0, 0.14, true);
             drawMan(g, mx, groundY, t, {
               legMode: "walk", walkPhase: t * 4.4,
-              lean: -0.04, headTilt: -0.26, eyes: "open", lookUp: true, mouth: "flat",
-              handL: [-30, -84], swingL: 12, handR: [34, -176]
+              lean: -0.01 - lookUpQ * 0.03,
+              headTilt: -0.06 - lookUpQ * 0.22,
+              eyes: "open", lookUp: lookUpQ > 0.3,
+              mouth: lookUpQ > 0.6 ? "o" : "flat",
+              handL: [-30, -84], swingL: 12,
+              handR: [34, -138 - lookUpQ * 42]
             });
           }
         } else if (scene === "drizzle") {
@@ -2154,25 +2282,30 @@
           drawRipples(g, t, [[150, groundY + 10], [470, groundY + 13]], 0.7);
           bob = (0.5 - 0.5 * Math.cos(2 * (t * 3.56 - 0.45))) * 4.5;
           manShadow(g, mx, groundY, 42);
-          var palmY = groundY - 122 - bob + Math.sin(t * 2.6) * 3;
+          /* beat: palm rises to test the rain, holds there
+             catching drops, then lowers as he strolls on */
+          var palmQ = mBeat(t, 4.4, 0.7, 0.7, 1.7, 0.9, 0.12, true);
+          var palmY = groundY - 122 - bob - palmQ * 10;
           drawMan(g, mx, groundY, t, {
             legMode: "walk", walkPhase: t * 3.56,
-            lean: -0.03, headTilt: -0.34, eyes: "open", lookUp: true,
+            lean: -0.03, headTilt: -0.18 - palmQ * 0.18,
+            eyes: "open", lookUp: palmQ > 0.3,
             mouth: "smile",
             handL: [-30, -84], swingL: 12,
-            handR: [56, -132 + Math.sin(t * 2.6) * 3]
+            handR: [56, -132 - palmQ * 11]
           });
           /* upturned palm catching drops, with a tiny splash */
           mEll(g, mx + 56, palmY, 10.5, 4.5, "#f8a49b", true, MAN_LINE);
           var splash = (t * 1.6) % 1;
           if (splash < 0.45) {
-            var sa2 = 1 - splash / 0.45;
+            var sa2 = mEaseOutCubic(1 - splash / 0.45);
             g.strokeStyle = "rgba(190,225,255," + sa2 + ")";
             g.lineWidth = 2.5; g.lineCap = "round";
             for (i = -1; i <= 1; i++) {
               g.beginPath();
               g.moveTo(mx + 56 + i * 5, palmY - 4);
-              g.lineTo(mx + 56 + i * 11, palmY - 10 - splash * 16);
+              g.lineTo(mx + 56 + i * 11,
+                       palmY - 10 - mEaseOutCubic(splash / 0.45) * 7);
               g.stroke();
             }
           }
@@ -2190,20 +2323,29 @@
           drawRipples(g, t, [[140, groundY + 10], [500, groundY + 13],
                               [mx + 70, groundY + 12]], 1);
           bob = (0.5 - 0.5 * Math.cos(2 * (t * 4.9 - 0.45))) * 4.5;
+          /* a gust beat now and then: canopy dips, lifts and
+             settles while he glances up, then calm again */
+          var gustQ = mBeat(t, 4.4, 1.0, 0.6, 1.4, 0.8, 0.1, false);
           manShadow(g, mx, groundY, 42);
-          mUmbrella(g, mx + 12, groundY - 200 - bob, 84, "#0e6e5a");
+          mUmbrella(g, mx + 12 + gustQ * 7,
+                    groundY - 200 - bob - gustQ * 5, 84, "#0e6e5a");
           drawMan(g, mx, groundY, t, {
             legMode: "walk", walkPhase: t * 4.9, lean: 0.06,
-            eyes: "open", mouth: "smile", hairTilt: 0.03,
+            headTilt: -0.12 * gustQ,
+            eyes: gustQ > 0.5 ? "worried" : "open", mouth: "smile",
+            hairTilt: 0.03,
             handL: [-30, -84], swingL: 12, handR: [13, -136]
           });
-          /* drips sliding off both edges of the canopy */
-          g.strokeStyle = "rgba(190,225,255,0.9)";
+          /* drips sliding off both edges of the canopy, speeding
+             up as they fall and fading out at the bottom */
           g.lineWidth = 3; g.lineCap = "round";
           for (i = 0; i < 4; i++) {
             var dripP = (t * 1.3 + i * 0.27) % 1;
-            var dripX = mx + 12 + (i % 2 ? 82 : -82);
-            var dripY = groundY - 198 - bob + dripP * 62;
+            var dripX = mx + 12 + gustQ * 7 + (i % 2 ? 82 : -82);
+            var dripY = groundY - 198 - bob - gustQ * 5 +
+                        mEaseInCubic(dripP) * 62;
+            g.strokeStyle = "rgba(190,225,255," +
+              (0.9 * (1 - mEaseInCubic(dripP) * 0.6)) + ")";
             g.beginPath();
             g.moveTo(dripX, dripY);
             g.lineTo(dripX, dripY + 9);
@@ -2221,7 +2363,18 @@
           drawRain(g, t + 0.37, 56, null, null, 0.8, 3);
           mCloud(g, mx - 6, 56, 244, 96, "#3d4a63");
           drawRain(g, t + 0.19, 44, mx - 108, 216, 1, 3.5);
-          var hop = Math.pow(Math.max(0, Math.sin(t * 2.7)), 3) * 36;
+          /* puddle hop as a beat: crouch (anticipation), launch,
+             hang at the top, drop fast, land in a squash, recover */
+          var hopP = (t % 1.9) / 1.9, hop = 0, crouch = 0;
+          if (hopP < 0.11) {
+            crouch = mEaseInOutCubic(hopP / 0.11);
+          } else if (hopP < 0.52) {
+            var hq = (hopP - 0.11) / 0.41;
+            hop = 36 * (hq < 0.42 ? mEaseOutCubic(hq / 0.42)
+                                  : 1 - mEaseInCubic((hq - 0.42) / 0.58));
+          } else if (hopP < 0.66) {
+            crouch = 1 - mEaseOutCubic((hopP - 0.52) / 0.14);
+          }
           bob = hop > 4 ? 0 : (0.5 + 0.5 * Math.cos(2 * t * 5.7)) * 5;
           /* floodwater with a wavy surface */
           g.fillStyle = "rgba(90,160,230,0.55)";
@@ -2229,7 +2382,7 @@
           g.moveTo(0, 360); g.lineTo(0, groundY + 15);
           for (i = 0; i <= 8; i++) {
             g.quadraticCurveTo(i * 80 + 40,
-              groundY + 7 + Math.sin(t * 5 + i * 1.6) * 4,
+              groundY + 7 + mDrift(t, 5, i * 1.6) * 4,
               (i + 1) * 80, groundY + 15);
           }
           g.lineTo(640, 360);
@@ -2239,13 +2392,15 @@
           manShadow(g, mx, groundY, 44 - hop * 0.3);
           /* shaft from his hand up into the inverted canopy */
           var canX = mx + 20, canY = groundY - 216 - hop - bob;
-          var flap = Math.sin(t * 9) * 0.13;
+          var flap = mBeat(t, 2.5, 0.6, 0.35, 0.5, 0.7, 0.5, false) * 0.16 +
+                     mDrift(t, 9, 0) * 0.03; /* gust flips it, then settles */
           mLine(g, mx + 17, groundY - 128 - hop, canX, canY + 34,
                 MAN_OUTLINE, 4.5);
           mUmbrellaInverted(g, canX, canY, 82, "#0e4d4a", flap);
           drawMan(g, mx, groundY - hop, t, {
             legMode: hop > 14 ? "tuck" : "run", walkPhase: t * 5.7,
-            lean: 0.2, headTilt: -0.12,
+            squash: hop > 4 ? 1.02 : 1 - crouch * 0.12,
+            lean: 0.2 + crouch * 0.06, headTilt: -0.12,
             eyes: "worried", mouth: "o", hairTilt: 0.1,
             handL: [-42, -98], swingL: 16, handR: [18, -140]
           });
@@ -2268,7 +2423,8 @@
             var crx = 36 + i * 52 + (i % 3) * 14;
             var cry = groundY + 16 + (i % 2) * 12;
             if (crp < 0.6) {
-              var crh = Math.sin(crp / 0.6 * Math.PI) * 13;
+              var crh = 13 * mEaseOutCubic(crp / 0.6) *
+                        (1 - mSeg(0.45, 0.6, crp, mEaseInCubic));
               g.beginPath();
               g.moveTo(crx - 7, cry);
               g.lineTo(crx - 3, cry - crh);
@@ -2283,40 +2439,54 @@
           g.lineWidth = 3;
           for (i = 0; i < 10; i++) {
             var sp2 = (t * 2.6 + i * 0.173) % 1;
-            var sx3 = mx + (i % 2 ? 1 : -1) * (8 + sp2 * 44);
-            var sy3 = groundY + 8 - Math.sin(sp2 * Math.PI) * (16 + (i % 3) * 9);
+            var sx3 = mx + (i % 2 ? 1 : -1) *
+                      (8 + mEaseOutCubic(sp2) * 44);
+            var sy3 = groundY + 8 - mEnvelope(sp2) * (16 + (i % 3) * 9);
+            g.globalAlpha = 1 - mEaseInCubic(sp2) * 0.7;
             g.beginPath();
             g.moveTo(sx3, sy3);
             g.lineTo(sx3 + (i % 2 ? 5 : -5), sy3 - 6);
             g.stroke();
           }
+          g.globalAlpha = 1;
         } else if (scene === "thunder") {
           /* 雷暴: purple storm sky, a huge bolt strikes the ground
              right beside him with a flash and an impact burst, and
              he leaps into the air, hair on end. No umbrella, no
              floodwater — nothing like the heavy-rain scene. */
           cyc = manCycle(t, 6.5); mx = 92 + cyc * 436;
-          var tcyc = t % 2.9;
-          var strike = tcyc < 0.95;
+          var tcyc = t % 2.4;
+          var strike = tcyc < 0.75;
           var flicker = strike ?
             0.55 + 0.45 * Math.sin(tcyc * 42) * Math.sin(tcyc * 17) : 0;
-          var airborne = tcyc > 0.12 && tcyc < 1.25 ?
-            Math.sin((tcyc - 0.12) / 1.13 * Math.PI) * 64 : 0;
+          /* fright jump: flash, crouch, launch fast, hang, drop,
+             land in a squash and recover while still shaking */
+          var airborne = 0, crouchT = 0;
+          if (tcyc < 0.08) {
+            crouchT = mEaseInCubic(tcyc / 0.08);
+          } else if (tcyc < 1.0) {
+            var aq = (tcyc - 0.08) / 0.92;
+            airborne = 64 * (aq < 0.38 ? mEaseOutCubic(aq / 0.38)
+                                       : 1 - mEaseInCubic((aq - 0.38) / 0.62));
+          } else if (tcyc < 1.22) {
+            crouchT = 1 - mEaseOutCubic((tcyc - 1.0) / 0.22);
+          }
           mCelestial(g, 74, 58, 30, t, false);
           drawRain(g, t, 38, null, null, 0.75, 3);
           mCloud(g, mx + 26, 54, 262, 96, "#2e2448");
           mCloud(g, mx - 118, 42, 176, 66, "#3d2f5c");
           mCloud(g, 560 - cyc * 140, 40, 168, 62, "#372a54");
           /* a smaller distant bolt between the main strikes */
-          if (tcyc > 1.7 && tcyc < 2.1) {
-            g.globalAlpha = 0.75;
+          if (tcyc > 1.45 && tcyc < 1.8) {
+            g.globalAlpha = 0.75 * mEnvelope((tcyc - 1.45) / 0.35);
             mBolt(g, Math.max(96, mx - 196), 74, 0.95);
             g.globalAlpha = 1;
           }
           if (strike) {
             /* whole-sky flash, flickering like real lightning */
             g.fillStyle = "rgba(255,252,215," +
-              (0.4 * flicker * (1 - tcyc / 0.95 * 0.45)) + ")";
+              (0.4 * flicker *
+               (1 - 0.45 * mEaseOutCubic(tcyc / 0.75))) + ")";
             g.fillRect(0, 0, 640, 360);
             /* glowing halo bolt, then the solid bolt on top */
             g.globalAlpha = 0.35 * flicker + 0.15;
@@ -2344,33 +2514,47 @@
           drawRipples(g, t, [[150, groundY + 12], [512, groundY + 14]], 0.9);
           bob = airborne > 2 ? 0 : (0.5 + 0.5 * Math.cos(2 * t * 3.9)) * 5;
           manShadow(g, mx, groundY, 44 - airborne * 0.32);
-          var shake = airborne > 2 ? 0 : Math.sin(t * 26) * 1.5;
+          var shake = airborne > 2 ? 0 :
+            Math.sin(t * 26) * 1.5 *
+            (tcyc < 1.0 ? 0.4
+                         : 1 - mEaseInCubic((tcyc - 1.0) / 0.9) * 0.7);
           drawMan(g, mx + shake, groundY - airborne, t, {
             legMode: airborne > 8 ? "tuck" : "run", walkPhase: t * 3.9,
-            squash: airborne > 2 ? 1 : 0.92,
+            squash: airborne > 2 ? 1.03 : 0.94 - crouchT * 0.1,
             lean: airborne > 2 ? -0.07 : 0.08,
             eyes: "scared", mouth: "o",
             hairSpike: strike || airborne > 2,
-            hairOff: [0, airborne > 2 ? -2 : 0],
+            hairOff: [0, airborne > 2 ?
+              -4 * mEaseOutBack(Math.min(1, (tcyc - 0.08) / 0.22)) : 0],
             handL: airborne > 2 ? [-34, -166] : [-38, -94],
             swingL: airborne > 2 ? 0 : 15,
             handR: airborne > 2 ? [30, -170] : [38, -96],
             swingR: airborne > 2 ? 0 : 15
           });
           if (strike || airborne > 18) {
+            /* the "!" pops in with overshoot and fades as he lands */
+            g.globalAlpha = 1 - mSeg(0.82, 1.02, tcyc, mEaseInCubic);
             g.fillStyle = "#ffe93f";
             g.strokeStyle = MAN_OUTLINE; g.lineWidth = 1.5;
-            g.font = "bold 52px -apple-system, Arial, sans-serif";
+            g.font = "bold " +
+              Math.round(30 + 22 * mEaseOutBack(Math.min(1, tcyc / 0.18))) +
+              "px -apple-system, Arial, sans-serif";
             g.fillText("!", mx + 56, groundY - airborne - 214);
             g.strokeText("!", mx + 56, groundY - airborne - 214);
+            g.globalAlpha = 1;
           }
         } else if (scene === "wind") {
           cyc = manCycle(t, 7); mx = 150 + cyc * 380;
           mCelestial(g, 584, 66, 34, t, false);
-          var gustW = 0.5 + 0.5 * Math.sin(t * 1.5);
-          g.strokeStyle = "rgba(255,255,255,0.92)"; g.lineWidth = 4; g.lineCap = "round";
+          /* gusts arrive in beats: lull, build, hold at full bend,
+             release — the tree and leaves follow the same envelope */
+          var gustW = 0.25 + 0.75 *
+            mBeat(t, 3.6, 0.9, 1.1, 1.2, 1.2, 0.18, true);
+          g.lineWidth = 4; g.lineCap = "round";
           for (i = 0; i < 4; i++) {
             var wy = 84 + i * 56, off = (t * (210 + i * 48) + i * 230) % 840 - 100;
+            g.strokeStyle = "rgba(255,255,255," +
+              (0.92 * mEnvelope((off + 100) / 840)) + ")";
             g.beginPath();
             g.moveTo(off, wy);
             g.quadraticCurveTo(off + 54, wy - 20, off + 98, wy);
@@ -2379,7 +2563,7 @@
           }
           for (i = 0; i < 6; i++) {
             var fx2 = ((t * (250 + i * 38) + i * 149) % 790) - 75;
-            var fy2 = 76 + i * 40 + Math.sin(t * 7 + i * 2.4) * 17;
+            var fy2 = 76 + i * 40 + mDrift(t, 7, i * 2.4) * 17;
             if (i % 3 === 2) {
               g.save(); g.translate(fx2, fy2); g.rotate(t * 6 + i);
               g.fillStyle = "#ffffff"; g.fillRect(-11, -8, 22, 16);
@@ -2433,7 +2617,7 @@
           for (bi = 0; bi < 14; bi++) {
             ba = bi / 14 * 6.283;
             br = 1 + 0.13 * Math.sin(ba * 5 + 1.3) +
-                 0.05 * Math.sin(t * 6 + bi * 1.7);
+                 0.05 * mDrift(t, 6, bi * 1.7);
             blobPts.push([
               canopyX + Math.cos(ba) * 64 * br,
               canopyY + Math.sin(ba) * 47 * br + Math.cos(ba) * bend * 9
@@ -2461,13 +2645,13 @@
           /* leaves ripped off the canopy, streaming downwind */
           for (i = 0; i < 8; i++) {
             var lp = (t * 0.5 + i / 8) % 1;
-            var lx3 = canopyX + 34 + lp * 300;
+            var lx3 = canopyX + 34 + mEaseInCubic(lp) * 300;
             var ly3 = canopyY - 6 + (i % 3 - 1) * 26 +
-                      Math.sin(t * 8 + i * 2.1) * 14 - lp * 26;
+                      mDrift(t, 8, i * 2.1) * 14 - lp * 26;
             g.save();
             g.translate(lx3, ly3);
             g.rotate(t * 7 + i * 1.9);
-            g.globalAlpha = 1 - lp * 0.75;
+            g.globalAlpha = 1 - mEaseInCubic(lp) * 0.85;
             g.beginPath();
             g.moveTo(-10, 0);
             g.quadraticCurveTo(0, -7, 11, 0);
@@ -2490,20 +2674,24 @@
           }
           mCloud(g, mx + 90, 56, 168, 64, manIsDay ? "#dfe8f8" : "#5a6b96");
           var shiver = Math.sin(t * 30) * 2.2;
-          var rub = Math.sin(t * 12) * 7;
+          var rub = mDrift(t, 12, 0) * 7;
+          /* periodic deeper hunch against the cold, then release */
+          var hunch = mBeat(t, 4.2, 0.8, 0.8, 1.8, 1.0, 0.12, true);
           bob = (0.5 - 0.5 * Math.cos(2 * (t * 5.24 - 0.45))) * 3;
           manShadow(g, mx, groundY, 42);
           drawMan(g, mx + shiver, groundY, t, {
             legMode: "shuffle", walkPhase: t * 5.24,
-            squash: 0.9, lean: 0.29, headTilt: 0.3,
+            squash: 0.94 - hunch * 0.06,
+            lean: 0.22 + hunch * 0.1, headTilt: 0.22 + hunch * 0.12,
             faceTint: "#e8b8c8", eyes: "squint", mouth: "chatter", icicle: true,
             handL: [20, -104 + rub], handR: [-2, -94 - rub]
           });
           for (i = 0; i < 3; i++) {
             var bp = (t * 0.8 + i / 3) % 1;
-            g.globalAlpha = 0.75 * (1 - bp);
-            mCirc(g, mx + 52 + bp * 42, groundY - 138 - bp * 14, 6 + bp * 12,
-                  "#ffffff", false);
+            g.globalAlpha = 0.75 * mEaseOutCubic(1 - bp);
+            mCirc(g, mx + 52 + mEaseOutCubic(bp) * 42,
+                  groundY - 138 - mEaseOutCubic(bp) * 14,
+                  6 + mEaseOutCubic(bp) * 12, "#ffffff", false);
           }
           g.globalAlpha = 1;
         } else if (scene === "fog") {
@@ -2520,14 +2708,14 @@
           mCirc(g, 104, 138, 14, "#ffe9a8", true);
           bob = (0.5 - 0.5 * Math.cos(2 * (t * 4.49 - 0.45))) * 3;
           manShadow(g, mx, groundY, 42);
-          var feel = Math.sin(t * 3.2) * 9;
+          var feel = mDrift(t, 3.2, 0) * 9;
           drawMan(g, mx, groundY, t, {
             legMode: "shuffle", walkPhase: t * 4.49,
             lean: 0.1, headTilt: 0.12, eyes: "squint", mouth: "flat",
             handL: [42, -116 + feel], handR: [68, -104 - feel]
           });
           /* lantern swinging in his front hand */
-          var lx2 = mx + 66, ly2 = groundY - 88 - bob + Math.sin(t * 3.2) * 6;
+          var lx2 = mx + 66, ly2 = groundY - 88 - bob + mDrift(t, 3.2, 0) * 6;
           var lglow = g.createRadialGradient(lx2, ly2, 3, lx2, ly2, 52);
           lglow.addColorStop(0, "rgba(255,224,150,0.9)");
           lglow.addColorStop(1, "rgba(255,224,150,0)");
@@ -2537,14 +2725,21 @@
           g.fillStyle = "#ffe9a8"; g.fill();
           g.strokeStyle = MAN_OUTLINE; g.lineWidth = 3; g.stroke();
           mLine(g, lx2, ly2 - 15, mx + 62, groundY - 104 - bob, MAN_OUTLINE, 3);
+          /* the "?" pops up in beats, holds, and fades away */
+          var qBeat = mBeat(t, 4.2, 0.9, 0.5, 1.6, 0.8, 0.15, false);
+          g.globalAlpha = mClamp01(qBeat);
           g.fillStyle = "#ffffff";
-          g.font = "bold 38px -apple-system, Arial, sans-serif";
-          g.fillText("?", mx - 50, groundY - 192 + Math.sin(t * 3) * 5);
+          g.font = "bold " + Math.round(28 + 12 * mClamp01(qBeat)) +
+            "px -apple-system, Arial, sans-serif";
+          g.fillText("?", mx - 50, groundY - 180 - qBeat * 14);
+          g.globalAlpha = 1;
           for (i = 0; i < 5; i++) {
             var bw2 = 330 + i * 46;
             var bx2 = ((t * (18 + i * 6) + i * 260) % (640 + bw2)) - bw2;
             var by2 = 92 + i * 52;
-            g.globalAlpha = 0.5 + (i % 3) * 0.14;
+            /* banks fade in and out at the frame edges */
+            g.globalAlpha = (0.5 + (i % 3) * 0.14) *
+              mSmooth(0, 150, bx2 + bw2) * mSmooth(640, 490, bx2);
             mRR(g, bx2, by2, bw2, 42, 21);
             g.fillStyle = "#eef3ee"; g.fill();
           }
@@ -2557,10 +2752,10 @@
         } else if (scene === "snow" || scene === "heavysnow") {
           var heavySnow = scene === "heavysnow";
           mCelestial(g, 46, 54, 30, t, false);
-          mCloud(g, 190 + Math.sin(t * 0.4) * 16, 58,
+          mCloud(g, 190 + mDrift(t, 0.4, 0) * 16, 58,
                  heavySnow ? 240 : 186, heavySnow ? 88 : 70,
                  heavySnow ? "#c9d6e8" : "#ffffff");
-          mCloud(g, 500 - Math.sin(t * 0.33) * 14, 50,
+          mCloud(g, 500 - mDrift(t, 0.33, 0) * 14, 50,
                  heavySnow ? 220 : 166, heavySnow ? 82 : 62,
                  heavySnow ? "#d7e2f0" : "#eef4fb");
           g.fillStyle = "#6b3a1e";
@@ -2585,14 +2780,17 @@
                on screen from the first frame to the last. */
             var smX = 552, bodyR = 36, bodyY = groundY - 32;
             var headR = 22, headY = groundY - 92;
-            var bp = (t % 10) / 10;
+            var bp = (t % 8.2) / 8.2;
             var ballX, ballY, ballR, smallX = 482, smallY, smallR = 0;
             var lean2, tilt2, leg2, squash2 = 1, walkPh = 0;
             var showSmall = bp >= 0.44, placed = bp >= 0.82;
-            var finishQ = mSmooth(0.82, 0.9, bp);
+            var finishQ = mSeg(0.82, 0.9, bp, mEaseOutBack); /* arms/scarf pop on */
             if (bp < 0.36) {
               /* rolling the big ball: it grows as it travels right */
-              var q1 = mSmooth(0, 0.36, bp);
+              /* hesitates, then rolls with slow in / slow out;
+                 his feet stay tied to the ball, so no skating */
+              var q1 = mEaseInOutCubic(
+                mAnticipate(mClamp01(bp / 0.36), 0.1));
               ballX = mMix(238, smX, q1);
               ballR = mMix(15, bodyR, q1);
               ballY = groundY - ballR + 4;
@@ -2601,7 +2799,7 @@
               walkPh = (ballX - 238) * 0.085;
             } else if (bp < 0.44) {
               /* body in place: step back a touch and pat it firm */
-              var q2 = mSmooth(0.36, 0.44, bp);
+              var q2 = mSeg(0.36, 0.44, bp, mEaseInOutCubic);
               ballX = smX; ballR = bodyR; ballY = bodyY;
               mx = mMix(486, 470, q2);
               lean2 = mMix(0.24, 0.1, q2); tilt2 = mMix(0.18, -0.04, q2);
@@ -2609,32 +2807,33 @@
             } else if (bp < 0.64) {
               /* scooping and shaping the small head ball on the
                  ground beside the body; it grows in his mittens */
-              var q3 = mSmooth(0.44, 0.64, bp);
+              var q3 = mSeg(0.44, 0.64, bp, mEaseInOutCubic);
               ballX = smX; ballR = bodyR; ballY = bodyY;
-              mx = mMix(470, 430, mSmooth(0.44, 0.5, bp));
+              mx = mMix(470, 430, mSeg(0.44, 0.5, bp, mEaseInOutCubic));
               smallR = mMix(5, headR, q3);
               smallY = groundY - smallR + 3;
-              lean2 = mMix(0.1, 0.3, mSmooth(0.44, 0.52, bp)) +
-                      Math.sin(t * 7) * 0.02;
-              squash2 = mMix(1, 0.86, mSmooth(0.44, 0.52, bp));
+              lean2 = mMix(0.1, 0.3, mSeg(0.44, 0.52, bp, mEaseInOutCubic)) +
+                      mDrift(t, 7, 0) * 0.02;
+              squash2 = mMix(1, 0.86, mSeg(0.44, 0.52, bp, mEaseInOutCubic));
               tilt2 = 0.28; leg2 = "none";
             } else if (bp < 0.82) {
               /* lift the small ball, carry it over, set it on top */
               ballX = smX; ballR = bodyR; ballY = bodyY;
               smallR = headR;
-              mx = mMix(430, 478, mSmooth(0.64, 0.8, bp));
+              mx = mMix(430, 478, mSeg(0.64, 0.8, bp, mEaseInOutCubic));
               if (bp < 0.72) {
-                var q4 = mSmooth(0.64, 0.72, bp);
+                /* lift with a small overshoot at the top, settle */
+                var q4 = mSeg(0.64, 0.72, bp, mEaseOutBack);
                 smallX = mMix(482, 507, q4);
                 smallY = mMix(groundY - 19, groundY - 104, q4);
               } else {
-                var q5 = mSmooth(0.72, 0.82, bp);
+                var q5 = mSeg(0.72, 0.82, bp, mEaseInOutCubic);
                 smallX = mMix(507, smX, q5);
                 smallY = mMix(groundY - 104, headY, q5);
               }
-              lean2 = mMix(0.3, 0.08, mSmooth(0.64, 0.76, bp));
-              squash2 = mMix(0.86, 1, mSmooth(0.64, 0.7, bp));
-              tilt2 = mMix(0.28, -0.08, mSmooth(0.64, 0.76, bp));
+              lean2 = mMix(0.3, 0.08, mSeg(0.64, 0.76, bp, mEaseInOutCubic));
+              squash2 = mMix(0.86, 1, mSeg(0.64, 0.7, bp, mEaseOutCubic));
+              tilt2 = mMix(0.28, -0.08, mSeg(0.64, 0.76, bp, mEaseInOutCubic));
               leg2 = "step"; walkPh = (mx - 430) * 0.11 + 4;
             } else if (bp < 0.91) {
               /* patting the head firm; scarf, arms and face finish it */
@@ -2643,7 +2842,8 @@
               mx = 478; lean2 = 0.1; tilt2 = -0.05; leg2 = "none";
             } else {
               /* step back and clap at the finished snowman */
-              var q6 = mSmooth(0.91, 1, bp);
+              /* step back, then hold the admire pose to the loop */
+              var q6 = mSeg(0.91, 0.985, bp, mEaseInOutCubic);
               ballX = smX; ballR = bodyR; ballY = bodyY;
               smallX = smX; smallY = headY; smallR = headR;
               mx = mMix(478, 442, q6);
@@ -2677,7 +2877,7 @@
                 for (i = 0; i < 5; i++) {
                   var spp = (t * 2.6 + i * 0.21) % 1;
                   mCirc(g, ballX - ballR + 4 - spp * 26,
-                        groundY - 2 - Math.sin(spp * Math.PI) * 14,
+                        groundY - 2 - mEnvelope(spp) * 14,
                         2.6, "#ffffff", false);
                 }
               }
@@ -2692,7 +2892,7 @@
                 var scp = (t * 1.9 + i * 0.27) % 1;
                 mCirc(g, mMix(smallX - 34, smallX - smallR * 0.4, scp),
                       mMix(groundY - 4, smallY - smallR * 0.5, scp) -
-                        Math.sin(scp * Math.PI) * 16,
+                        mEnvelope(scp) * 16,
                       3, "#ffffff", false);
               }
             }
@@ -2713,21 +2913,21 @@
               mittensAt = [[ballX - ballR * 0.92, ballY - ballR * 0.18],
                            [ballX - ballR * 0.76, ballY + ballR * 0.3]];
             } else if (bp < 0.44) {
-              var pat0 = Math.sin(t * 9);
+              var pat0 = mDrift(t, 9, 0);
               mittensAt = [[smX - 34, groundY - 56 + Math.max(0, pat0) * 7],
                            [smX - 18, groundY - 64 + Math.max(0, -pat0) * 7]];
             } else if (bp < 0.64) {
               /* hands rolling round the small ball as it grows */
-              var rollH = Math.sin(t * 7);
+              var rollH = mDrift(t, 7, 0);
               mittensAt = [[smallX - smallR - 1 + rollH * 4, smallY + 3],
                            [smallX + smallR * 0.35,
-                            smallY - smallR * 0.6 + Math.cos(t * 7) * 4]];
+                            smallY - smallR * 0.6 + mDrift(t, 7, 1.57) * 4]];
             } else if (bp < 0.82) {
               /* cradling the head ball from underneath */
               mittensAt = [[smallX - smallR * 0.72, smallY + smallR * 0.66],
                            [smallX + smallR * 0.18, smallY + smallR * 0.8]];
             } else if (bp < 0.91) {
-              var pat = Math.sin(t * 10);
+              var pat = mDrift(t, 10, 0);
               mittensAt = [[smX - 26, headY - 6 + Math.max(0, pat) * 7],
                            [smX - 9, headY - 14 + Math.max(0, -pat) * 7]];
             }
@@ -2735,7 +2935,7 @@
               handL2 = snowHand(mittensAt[0][0], mittensAt[0][1]);
               handR2 = snowHand(mittensAt[1][0], mittensAt[1][1]);
             } else {
-              var clap = Math.sin(t * 9) * 7;
+              var clap = mDrift(t, 9, 0) * 7;
               handL2 = [36 - clap, -112];
               handR2 = [54 - clap, -104];
             }
@@ -2749,7 +2949,12 @@
             /* the small ball once lifted: carried, then the head */
             if (showSmall && bp >= 0.64) {
               var patSquash = (bp >= 0.82 && bp < 0.91) ?
-                Math.abs(Math.sin(t * 10)) * 2.2 : 0;
+                Math.abs(mDrift(t, 10, 0)) * 2.2 : 0;
+              if (bp >= 0.82 && bp < 0.89) {
+                /* settle bounce as the head first lands */
+                var setQ = (bp - 0.82) / 0.07;
+                patSquash += Math.sin(setQ * Math.PI) * 2.5 * (1 - setQ);
+              }
               mEll(g, smallX, smallY + patSquash * 0.5, smallR,
                    smallR - patSquash, "#ffffff", true);
             }
@@ -2765,7 +2970,7 @@
               mLine(g, smX - 30, groundY - 48,
                     smX - 30 - armL * 0.8, groundY - 48 - armL * 0.75,
                     "#6b3a1e", 6);
-              var wave2 = Math.sin(t * 6) * 8 * finishQ;
+              var wave2 = mDrift(t, 6, 0) * 8 * finishQ;
               mLine(g, smX + 30, groundY - 48,
                     smX + 30 + armL * 0.8,
                     groundY - 48 - armL * 0.75 + wave2, "#6b3a1e", 6);
@@ -2787,8 +2992,8 @@
             }
             /* a soft snow-gust fade over the loop restart, so the
                finished snowman never just blinks out of existence */
-            var gust = bp > 0.965 ? (bp - 0.965) / 0.035
-                     : bp < 0.035 ? 1 - bp / 0.035 : 0;
+            var gust = bp > 0.965 ? mSmooth(0.965, 1, bp)
+                     : bp < 0.035 ? 1 - mSmooth(0, 0.035, bp) : 0;
             if (gust > 0) {
               g.fillStyle = "rgba(255,255,255," + (gust * 0.5) + ")";
               g.fillRect(0, 0, 640, 360);
@@ -2798,33 +3003,38 @@
                front, lift a load of snow, toss it onto the pile
                behind, then back for the next scoop */
             mx = 318;
-            var sp = (t % 3.4) / 3.4;
+            var sp = (t % 2.7) / 2.7;
             var bladeX, bladeY, gripX, gripY, lean3, load;
             if (sp < 0.28) {
-              var s1 = mSmooth(0, 0.28, sp);
+              /* pull back a touch, then drive the blade in */
+              var s1 = mEaseInCubic(
+                mAnticipate(mClamp01(sp / 0.28), 0.14));
               bladeX = mMix(mx + 92, mx + 112, s1);
               bladeY = mMix(groundY - 16, groundY - 12, s1);
               gripX = mMix(mx + 26, mx + 38, s1);
               gripY = mMix(groundY - 114, groundY - 104, s1);
               lean3 = mMix(0.26, 0.38, s1); load = s1 * 0.5;
             } else if (sp < 0.52) {
-              var s2 = mSmooth(0.28, 0.52, sp);
+              var s2 = mSeg(0.28, 0.52, sp, mEaseOutCubic); /* lift, ease at top */
               bladeX = mMix(mx + 112, mx + 84, s2);
               bladeY = mMix(groundY - 12, groundY - 76, s2);
               gripX = mMix(mx + 38, mx + 24, s2);
               gripY = mMix(groundY - 104, groundY - 146, s2);
               lean3 = mMix(0.38, 0.12, s2); load = 0.5 + s2 * 0.5;
             } else if (sp < 0.72) {
-              var s3 = mSmooth(0.52, 0.72, sp);
+              /* wind up, then swing the toss through */
+              var s3 = mEaseInOutCubic(
+                mAnticipate(mClamp01((sp - 0.52) / 0.2), 0.12));
               bladeX = mMix(mx + 84, mx - 30, s3);
               bladeY = mMix(groundY - 76, groundY - 188, s3) -
                        Math.sin(s3 * Math.PI) * 14;
               gripX = mMix(mx + 24, mx + 28, s3);
               gripY = mMix(groundY - 146, groundY - 138, s3);
               lean3 = mMix(0.12, -0.1, s3);
-              load = sp < 0.6 ? 1 : Math.max(0, 1 - (sp - 0.6) / 0.08);
+              load = 1 - mSeg(0.6, 0.68, sp, mEaseInCubic);
             } else {
-              var s4 = mSmooth(0.72, 1, sp);
+              /* swing back and hold a breath before the next dig */
+              var s4 = mSeg(0.72, 0.97, sp, mEaseInOutCubic);
               bladeX = mMix(mx - 30, mx + 92, s4);
               bladeY = mMix(groundY - 188, groundY - 16, s4) +
                        Math.sin(s4 * Math.PI) * 10;
@@ -2889,7 +3099,9 @@
                 var tx2 = mMix(mx - 24, mx - 118 + (i % 5 - 2) * 13, tp);
                 var ty2 = mMix(groundY - 192, groundY - 26, tp) -
                           Math.sin(tp * Math.PI) * 46;
+                g.globalAlpha = 1 - mEaseInCubic(tp) * 0.5;
                 mCirc(g, tx2, ty2, 3 + (i % 3), "#ffffff", false);
+                g.globalAlpha = 1;
               }
             }
           }
@@ -2905,34 +3117,54 @@
                        : (0.5 - 0.5 * Math.cos(2 * (t * 3.13 - 0.45))) * 4.5;
           manShadow(g, mx, groundY, 42);
           if (sleepy) {
+            /* sleepy nod beat: head dips, jerks back up, holds */
+            var nod = mBeat(t, 3.4, 1.0, 0.55, 0.35, 0.45, 0.1, false);
             drawMan(g, mx, groundY, t, {
               legMode: "shuffle", walkPhase: t * 5.04,
-              lean: 0.08 + Math.sin(t * 1.7) * 0.05, nightcap: true,
+              lean: 0.08 + mDrift(t, 1.7, 0) * 0.03 + nod * 0.03,
+              headTilt: nod * 0.22, nightcap: true,
               eyes: "closed", mouth: "flat",
               handL: [40, -112], handR: [58, -104]
             });
             g.fillStyle = "#cfe3ff";
             for (i = 0; i < 3; i++) {
               var zp = (t * 0.42 + i / 3) % 1;
-              g.globalAlpha = 0.95 * (1 - zp);
-              g.font = "bold " + Math.round(19 + zp * 24) +
+              g.globalAlpha = 0.95 * mEaseOutCubic(1 - zp);
+              g.font = "bold " +
+                Math.round(19 + mEaseOutCubic(zp) * 24) +
                 "px -apple-system, Arial, sans-serif";
-              g.fillText("Z", mx + 46 + zp * 40, groundY - 192 - zp * 62);
+              g.fillText("Z", mx + 46 + mEaseOutCubic(zp) * 40,
+                         groundY - 192 - mEaseOutCubic(zp) * 62);
             }
             g.globalAlpha = 1;
           } else {
+            /* beat: stroll, look up at the moon and hold, relax */
+            var moonQ = mBeat(t, 12.5, 2.2, 0.9, 2.6, 1.1, 0.12, true);
             drawMan(g, mx, groundY, t, {
               legMode: "walk", walkPhase: t * 3.13,
-              lean: -0.03, headTilt: -0.24, nightcap: true,
-              eyes: "open", lookUp: true, mouth: "smile",
+              lean: -0.01 - moonQ * 0.02, headTilt: -0.08 - moonQ * 0.2,
+              nightcap: true,
+              eyes: "open", lookUp: moonQ > 0.3, mouth: "smile",
               handL: [-30, -84], swingL: 12, handR: [36, -84], swingR: 12
             });
-            if ((t % 9) > 7.6) {
-              var shp = (t % 9) - 7.6;
-              var shx = 560 - shp * 190, shy = 42 + shp * 80;
+            if ((t % 9) > 7.8) {
+              var shp = ((t % 9) - 7.8) / 1.0;
+              var shx = 560 - mEaseInCubic(shp) * 266;
+              var shy = 42 + mEaseInCubic(shp) * 112;
+              g.globalAlpha = mEnvelope(shp);
               mLine(g, shx, shy, shx + 50, shy - 22, "rgba(255,255,255,0.9)", 4);
               mCirc(g, shx, shy, 4, "#ffffff", false);
+              g.globalAlpha = 1;
             }
+          }
+        }
+        /* scene changes ease in instead of hard-cutting */
+        if (manFadeAt) {
+          var fadeAge = (new Date().getTime() - manFadeAt) / 1000;
+          if (fadeAge < 0.4) {
+            g.fillStyle = "rgba(10,16,32," +
+              (0.45 * (1 - mEaseOutCubic(fadeAge / 0.4))) + ")";
+            g.fillRect(0, 0, 640, 360);
           }
         }
       }
