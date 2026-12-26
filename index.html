@@ -855,6 +855,23 @@
       var MAN_HAIR = "#8a3a1c"; /* reddish-brown hair */
       var MAN_HAIR_HI = "#c05a2c";
       var manStars = [], manDrops = [], manFlakes = [], manBuildings = [], manBuildingsFar = [];
+      var manReflect = [], manGroundMarks = [], manForeMarks = [];
+      /* ridge heights of the distant hills, one every 90px over a
+         720px tile that wraps seamlessly (see drawBackdrop) */
+      var manHills = [216, 170, 230, 152, 222, 160, 228, 188];
+      /* Multiplane camera (2026-12-25 fine-tune): manCamX integrates
+         the man's actual horizontal travel frame by frame, so each
+         backdrop layer drifts opposite his walk at its own fraction
+         of his speed and eases to a stop whenever he stops for a
+         beat — the background never scrolls on its own. Loop
+         restarts and scene changes are teleports and never count
+         (see the end of drawManScene). Props stay anchored in his
+         own layer, exactly where they were. Layer fractions of his
+         traverse speed: sky/stars slowest, then hills + far skyline,
+         near skyline + its water reflections, ground fastest. */
+      var manCamX = 0, manPrevMx = null, manPrevScene = "";
+      var manCelOff = 0; /* bounded sky-layer drift for the sun/moon */
+      var MAN_PAR = { sky: 0.08, far: 0.2, near: 0.42, ground: 1.05 };
       (function () {
         var seed = 987654321, i;
         function rnd() { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; }
@@ -870,19 +887,43 @@
           manFlakes.push({ x: rnd() * 640, y: rnd() * 380, r: 1.6 + rnd() * 3,
                            s: 26 + rnd() * 46, p: rnd() * 6.283 });
         }
-        var bx = -6, bw, bh;
-        while (bx < 656) {
-          bw = 19 + rnd() * 30;
-          bh = 78 + rnd() * 128;
-          manBuildings.push({ x: bx, w: bw, h: bh, seed: rnd() });
-          bx += bw + 1 + rnd() * 4;
+        /* skylines are seamless tiles (near 760px, far 720px) so the
+           parallax drift can wrap forever with no gap or jump:
+           generate buildings + gaps, then scale the row to exactly
+           the tile width */
+        function skyline(tileW, wMin, wVar, hMin, hVar, gMin, gVar, out) {
+          var segs = [], total = 0, bw, gap, x = 0, k;
+          while (total < tileW) {
+            bw = wMin + rnd() * wVar;
+            gap = gMin + rnd() * gVar;
+            segs.push({ w: bw, gap: gap, h: hMin + rnd() * hVar,
+                        seed: rnd() });
+            total += bw + gap;
+          }
+          var f = tileW / total;
+          for (k = 0; k < segs.length; k++) {
+            out.push({ x: x, w: segs[k].w * f, h: segs[k].h,
+                       seed: segs[k].seed });
+            x += (segs[k].w + segs[k].gap) * f;
+          }
         }
-        bx = -12;
-        while (bx < 660) {
-          bw = 26 + rnd() * 40;
-          bh = 62 + rnd() * 104;
-          manBuildingsFar.push({ x: bx, w: bw, h: bh, seed: rnd() });
-          bx += bw + 2 + rnd() * 6;
+        skyline(760, 19, 30, 78, 128, 1, 4, manBuildings);
+        skyline(720, 26, 40, 62, 104, 2, 6, manBuildingsFar);
+        /* skyline reflections streaking the watery ground, on the
+           near tile so they travel with the buildings above them */
+        for (i = 0; i < 26; i++) {
+          manReflect.push({ x: rnd() * 760, w: 2 + rnd() * 2.5,
+                            len: 5 + rnd() * 9, warm: rnd() < 0.4 });
+        }
+        /* sparse ground texture on a 560px tile, below his feet so
+           it reads as foreground water / snow surface passing by */
+        for (i = 0; i < 20; i++) {
+          manGroundMarks.push({ x: rnd() * 560, y: 331 + rnd() * 23,
+                                w: 14 + rnd() * 30, light: rnd() < 0.5 });
+        }
+        for (i = 0; i < 13; i++) {
+          manForeMarks.push({ x: rnd() * 560, y: 344 + rnd() * 12,
+                              w: 18 + rnd() * 36, light: rnd() < 0.5 });
         }
       })();
 
@@ -1074,6 +1115,7 @@
         g.globalAlpha = 1;
       }
       function mSun(g, x, y, r, t, hot) {
+        x += manCelOff; /* slowest parallax layer, bounded drift */
         var i;
         g.save(); g.translate(x, y); g.rotate(t * 0.1);
         g.fillStyle = hot ? "#ff4a12" : "#ff8f00";
@@ -1092,6 +1134,7 @@
         mCirc(g, x, y, r * 0.74, "#fff6c8", false);
       }
       function mMoon(g, x, y, r) {
+        x += manCelOff; /* slowest parallax layer, bounded drift */
         var glow = g.createRadialGradient(x, y, r * 0.4, x, y, r * 2.1);
         glow.addColorStop(0, "rgba(247,232,160,0.5)");
         glow.addColorStop(1, "rgba(247,232,160,0)");
@@ -1180,6 +1223,8 @@
         g.restore();
       }
       function mClamp01(x) { return x < 0 ? 0 : x > 1 ? 1 : x; }
+      /* x wrapped into [0, w), for seamless parallax tiles */
+      function mWrap(x, w) { x = x % w; return x < 0 ? x + w : x; }
       function mSmooth(a, b, x) {
         var q = mClamp01((x - a) / (b - a));
         return q * q * (3 - 2 * q);
@@ -1844,6 +1889,13 @@
         }
         return q;
       }
+      /* Backdrop in multiplane layers, back to front: stars (sky,
+         0.08 of his speed), hills + far skyline (0.2), near skyline
+         + landmark + water reflections (0.42), ground texture
+         (1.05). Every layer is a seamless tile offset by manCamX,
+         so the drift wraps forever with no gap, jump or reset;
+         off-screen buildings are culled so the extra tile copy
+         costs about nothing. */
       function drawBackdrop(g, scene, t) {
         var p = manPalette(scene);
         var grad = g.createLinearGradient(0, 0, 0, 360);
@@ -1854,71 +1906,106 @@
         g.fillRect(0, 0, 640, 360);
         /* lit windows and stars are a night thing, in every scene */
         var dark = !manIsDay;
-        var i, b;
+        var i, b, copy, co, bx2;
         if (!manIsDay) {
           var starF = (scene === "fog" || scene === "overcast") ? 0.3
                     : (scene === "rain" || scene === "heavyrain" ||
                        scene === "thunder") ? 0.45 : 1;
+          var skyOff = -mWrap(manCamX * MAN_PAR.sky, 640);
           for (i = 0; i < manStars.length; i++) {
             var st = manStars[i];
             var a = starF * (0.35 + 0.55 * (0.5 + 0.5 * mDrift(t, 2, st.p)));
+            var sx = st.x + skyOff;
+            if (sx < 0) { sx += 640; }
             g.fillStyle = "rgba(255,255,255," + a + ")";
-            g.beginPath(); g.arc(st.x, st.y, st.r, 0, 6.283); g.fill();
+            g.beginPath(); g.arc(sx, st.y, st.r, 0, 6.283); g.fill();
           }
         }
-        /* distant hills behind the skyline */
+        /* distant hills behind the skyline, far layer: ridge points
+           every 90px on the 720px tile, heights wrapping by index */
         g.globalAlpha = scene === "fog" ? 0.25 : 0.55;
         g.fillStyle = p.hill;
+        var hillPhase = mWrap(manCamX * MAN_PAR.far, 720);
+        var hk = Math.floor(hillPhase / 90), hfrac = hillPhase - hk * 90;
+        var hpts = [], hj, hkk;
+        for (hj = 0; hj < 10; hj++) {
+          hkk = hk - 1 + hj;
+          hpts.push([(hj - 1) * 90 - hfrac,
+                     manHills[((hkk % 8) + 8) % 8]]);
+        }
         g.beginPath();
-        g.moveTo(0, 304);
-        g.quadraticCurveTo(90, 168, 210, 232);
-        g.quadraticCurveTo(320, 150, 440, 224);
-        g.quadraticCurveTo(550, 158, 640, 218);
-        g.lineTo(640, 304);
+        g.moveTo(hpts[0][0], 304);
+        g.lineTo(hpts[0][0], hpts[0][1]);
+        for (hj = 1; hj < 9; hj++) {
+          g.quadraticCurveTo(hpts[hj][0], hpts[hj][1],
+            (hpts[hj][0] + hpts[hj + 1][0]) / 2,
+            (hpts[hj][1] + hpts[hj + 1][1]) / 2);
+        }
+        g.lineTo(hpts[9][0], 304);
         g.closePath(); g.fill();
         g.globalAlpha = 1;
-        /* far skyline, washed out */
+        /* far skyline, washed out, 720px tile */
         g.globalAlpha = scene === "fog" ? 0.2 : 0.6;
         g.fillStyle = p.far;
-        for (i = 0; i < manBuildingsFar.length; i++) {
-          b = manBuildingsFar[i];
-          g.fillRect(b.x, 304 - b.h, b.w, b.h);
+        var farOff = -mWrap(manCamX * MAN_PAR.far, 720);
+        for (copy = 0; copy < 2; copy++) {
+          co = farOff + copy * 720;
+          if (co > 640 || co + 720 < 0) { continue; }
+          for (i = 0; i < manBuildingsFar.length; i++) {
+            b = manBuildingsFar[i];
+            bx2 = b.x + co;
+            if (bx2 + b.w < 0 || bx2 > 640) { continue; }
+            g.fillRect(bx2, 304 - b.h, b.w, b.h);
+          }
         }
         g.globalAlpha = scene === "fog" ? 0.38 : 1;
-        /* dense near skyline, blue-purple blocks with lit windows */
-        for (i = 0; i < manBuildings.length; i++) {
-          b = manBuildings[i];
-          g.fillStyle = p.bld[Math.floor(b.seed * 997) % p.bld.length];
-          g.fillRect(b.x, 304 - b.h, b.w, b.h);
-          g.fillStyle = "rgba(0,0,0,0.22)";
-          g.fillRect(b.x + b.w - 5, 304 - b.h, 5, b.h);
-          var cols = Math.floor(b.w / 10), rows = Math.floor(b.h / 14), cx, cy;
-          for (cy = 0; cy < rows; cy++) {
-            for (cx = 0; cx < cols; cx++) {
-              var lit = ((cx * 7 + cy * 13 + Math.floor(b.seed * 97)) % 5) < 2;
-              g.fillStyle = lit && dark ? "rgba(255,214,120,0.95)"
-                        : lit ? "rgba(255,240,200,0.75)" : "rgba(20,24,60,0.35)";
-              g.fillRect(b.x + 4 + cx * 10, 304 - b.h + 6 + cy * 14, 4.5, 6.5);
+        /* dense near skyline, blue-purple blocks with lit windows,
+           760px tile */
+        var nearOff = -mWrap(manCamX * MAN_PAR.near, 760);
+        for (copy = 0; copy < 2; copy++) {
+          co = nearOff + copy * 760;
+          if (co > 640 || co + 760 < 0) { continue; }
+          for (i = 0; i < manBuildings.length; i++) {
+            b = manBuildings[i];
+            bx2 = b.x + co;
+            if (bx2 + b.w < 0 || bx2 > 640) { continue; }
+            g.fillStyle = p.bld[Math.floor(b.seed * 997) % p.bld.length];
+            g.fillRect(bx2, 304 - b.h, b.w, b.h);
+            g.fillStyle = "rgba(0,0,0,0.22)";
+            g.fillRect(bx2 + b.w - 5, 304 - b.h, 5, b.h);
+            var cols = Math.floor(b.w / 10), rows = Math.floor(b.h / 14), cx, cy;
+            for (cy = 0; cy < rows; cy++) {
+              for (cx = 0; cx < cols; cx++) {
+                var lit = ((cx * 7 + cy * 13 + Math.floor(b.seed * 97)) % 5) < 2;
+                g.fillStyle = lit && dark ? "rgba(255,214,120,0.95)"
+                          : lit ? "rgba(255,240,200,0.75)" : "rgba(20,24,60,0.35)";
+                g.fillRect(bx2 + 4 + cx * 10, 304 - b.h + 6 + cy * 14, 4.5, 6.5);
+              }
             }
           }
         }
-        /* landmark tower with diagonal cross-bracing and a spire */
-        var lx = 468, lw = 44, lh = 214, ly = 304 - lh;
-        g.fillStyle = p.landmark;
-        g.beginPath();
-        g.moveTo(lx, 304); g.lineTo(lx + 4, ly + 26); g.lineTo(lx + lw / 2, ly);
-        g.lineTo(lx + lw - 4, ly + 26); g.lineTo(lx + lw, 304);
-        g.closePath(); g.fill();
-        mLine(g, lx + lw / 2, ly, lx + lw / 2, ly - 34, p.landmark, 3.5);
-        g.strokeStyle = dark ? "rgba(255,214,120,0.8)" : "rgba(255,255,255,0.55)";
-        g.lineWidth = 2.5;
-        var seg;
-        for (seg = 0; seg < 4; seg++) {
-          var y0 = ly + 30 + seg * 44, y1 = y0 + 44;
+        /* landmark tower with diagonal cross-bracing and a spire,
+           riding the near tile so he walks past it and it wraps
+           back in like the rest of the skyline */
+        var lw = 44, lh = 214, ly = 304 - lh, seg;
+        for (copy = 0; copy < 2; copy++) {
+          var lx = 468 + nearOff + copy * 760;
+          if (lx + lw < 0 || lx > 640) { continue; }
+          g.fillStyle = p.landmark;
           g.beginPath();
-          g.moveTo(lx + 3, y0); g.lineTo(lx + lw - 3, y1);
-          g.moveTo(lx + lw - 3, y0); g.lineTo(lx + 3, y1);
-          g.stroke();
+          g.moveTo(lx, 304); g.lineTo(lx + 4, ly + 26); g.lineTo(lx + lw / 2, ly);
+          g.lineTo(lx + lw - 4, ly + 26); g.lineTo(lx + lw, 304);
+          g.closePath(); g.fill();
+          mLine(g, lx + lw / 2, ly, lx + lw / 2, ly - 34, p.landmark, 3.5);
+          g.strokeStyle = dark ? "rgba(255,214,120,0.8)" : "rgba(255,255,255,0.55)";
+          g.lineWidth = 2.5;
+          for (seg = 0; seg < 4; seg++) {
+            var y0 = ly + 30 + seg * 44, y1 = y0 + 44;
+            g.beginPath();
+            g.moveTo(lx + 3, y0); g.lineTo(lx + lw - 3, y1);
+            g.moveTo(lx + lw - 3, y0); g.lineTo(lx + 3, y1);
+            g.stroke();
+          }
         }
         g.globalAlpha = 1;
         /* flat ground band */
@@ -1928,6 +2015,57 @@
         g.fillRect(0, 304, 640, 4);
         g.fillStyle = "rgba(255,255,255,0.14)";
         g.fillRect(0, 308, 640, 2);
+        /* skyline reflections on the watery ground, near-layer speed */
+        for (copy = 0; copy < 2; copy++) {
+          co = nearOff + copy * 760;
+          if (co > 640 || co + 760 < 0) { continue; }
+          for (i = 0; i < manReflect.length; i++) {
+            var rf = manReflect[i];
+            bx2 = rf.x + co;
+            if (bx2 + rf.w < 0 || bx2 > 640) { continue; }
+            g.fillStyle = rf.warm
+              ? "rgba(255,214,140," + (dark ? 0.22 : 0.14) + ")"
+              : "rgba(200,225,255," + (dark ? 0.2 : 0.13) + ")";
+            g.fillRect(bx2, 307, rf.w, rf.len);
+          }
+        }
+        /* ground texture at the fastest layer speed, below his feet:
+           soft water / snow-surface dashes on a 560px tile */
+        var gndOff = -mWrap(manCamX * MAN_PAR.ground, 560);
+        for (copy = 0; copy < 3; copy++) {
+          co = gndOff + copy * 560;
+          if (co > 640 || co + 560 < 0) { continue; }
+          for (i = 0; i < manGroundMarks.length; i++) {
+            var gm = manGroundMarks[i];
+            bx2 = gm.x + co;
+            if (bx2 + gm.w < 0 || bx2 > 640) { continue; }
+            mEll(g, bx2 + gm.w / 2, gm.y, gm.w / 2, 2.2,
+                 gm.light ? "rgba(255,255,255,0.15)"
+                          : "rgba(0,0,0,0.11)", false);
+          }
+        }
+      }
+      /* Sparse, low foreground strip passing in front of him at
+         ground speed — bottom-edge dashes only, never over the man
+         or his props, which stay anchored in his own layer. */
+      function drawForeground(g, scene) {
+        var snowy = scene === "snow" || scene === "heavysnow" ||
+                    scene === "cold";
+        var off = -mWrap(manCamX * MAN_PAR.ground, 560);
+        var copy, i, co, fx3;
+        for (copy = 0; copy < 3; copy++) {
+          co = off + copy * 560;
+          if (co > 640 || co + 560 < 0) { continue; }
+          for (i = 0; i < manForeMarks.length; i++) {
+            var fm = manForeMarks[i];
+            fx3 = fm.x + co;
+            if (fx3 + fm.w < 0 || fx3 > 640) { continue; }
+            mEll(g, fx3 + fm.w / 2, fm.y, fm.w / 2, 2.6,
+                 fm.light ? "rgba(255,255,255,0.2)"
+                          : snowy ? "rgba(150,180,225,0.35)"
+                                  : "rgba(0,0,0,0.14)", false);
+          }
+        }
       }
       function manShadow(g, x, y, w) {
         mEll(g, x, y + 4, w, 8, "rgba(0,0,0,0.25)", false);
@@ -1994,6 +2132,23 @@
         if (!manCtx) { return; }
         var g = manCtx, scene = manScene;
         var groundY = 322;
+        /* sun/moon ride the slowest layer: a bounded drift against
+           his place in frame (companions, not a wrapping tile), so
+           it still stops whenever he stops */
+        manCelOff = -0.07 * ((manPrevMx === null ? 310 : manPrevMx) - 310);
+        /* slow push-in / pull-back breathing inside the canvas only:
+           1.000 -> 1.028 eased over 12s, hold 8s, back over 12s,
+           hold 4s. The backdrop fills past every edge at any scale
+           in that range, and nothing he interacts with sits within
+           the ~9px the push crops at the sides. */
+        var pushT = t % 36;
+        var pushQ = mSeg(0, 12, pushT, mEaseInOutCubic) -
+                    mSeg(20, 32, pushT, mEaseInOutCubic);
+        var pushS = 1 + 0.028 * pushQ;
+        g.save();
+        g.translate(320, 188);
+        g.scale(pushS, pushS);
+        g.translate(-320, -188);
         drawBackdrop(g, scene, t);
         var i, cyc, mx, bob;
 
@@ -3158,6 +3313,7 @@
             }
           }
         }
+        drawForeground(g, scene);
         /* scene changes ease in instead of hard-cutting */
         if (manFadeAt) {
           var fadeAge = (new Date().getTime() - manFadeAt) / 1000;
@@ -3167,6 +3323,18 @@
             g.fillRect(0, 0, 640, 360);
           }
         }
+        g.restore();
+        /* Camera follows his actual travel this frame; the backdrop
+           above used last frame's value, a constant 40ms lag with no
+           jitter. Teleports (loop restart, scene change) never
+           integrate, so the layers never jump or whip. */
+        if (manPrevMx !== null && scene === manPrevScene &&
+            mx !== undefined) {
+          var camDx = mx - manPrevMx;
+          if (camDx > -40 && camDx < 40) { manCamX += camDx; }
+        }
+        if (mx !== undefined) { manPrevMx = mx; }
+        manPrevScene = scene;
       }
       /* Driven by a plain timer, not requestAnimationFrame: on the
          iPad Air 1 (iOS 12) opened full-screen from the home screen,
