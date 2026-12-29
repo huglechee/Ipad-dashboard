@@ -14,27 +14,33 @@
   .panel { min-width:0; min-height:0; overflow:hidden; background:rgba(20,44,82,.55); border:0.21vmin solid rgba(110,160,230,.25);
     border-radius:2.92vmin; padding:2.50vmin 3.33vmin; }
   #left { flex:1.31; min-width:0; display:flex; flex-direction:column; }
-  #right { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; gap:2.50vmin; }
+  #right { flex:0.72; min-width:0; min-height:0; display:flex; flex-direction:column; gap:2.50vmin; }
   #clockrow { display:flex; align-items:baseline; }
-  #clock { font-size:15.50vmin; font-weight:700; line-height:1; letter-spacing:0.21vmin; }
+  #clock { font-size:16.50vmin; font-weight:700; line-height:1; letter-spacing:0.21vmin;
+    font-family:"Arial Narrow",Arial,sans-serif; perspective:60vmin; }
+  #clock .digit { display:inline-block; background:rgba(10,26,52,.85); border-radius:1.2vmin;
+    padding:0 1.1vmin; margin-right:0.7vmin; box-shadow:inset 0 -0.5vmin 0 rgba(0,0,0,.45); }
+  #clock .colon { display:inline-block; margin-right:0.7vmin; }
+  @keyframes flipdigit { 0% { transform:rotateX(90deg); } 100% { transform:rotateX(0deg); } }
+  #clock .flip { animation:flipdigit .45s ease-out; transform-origin:center; }
   #clocksec { font-size:7.08vmin; color:#9fc2f2; margin-left:1.25vmin; }
-  #dateline { font-size:4.38vmin; color:#c7dcfb; margin-top:0.42vmin; }
+  #dateline { font-size:5.20vmin; font-weight:600; color:#c7dcfb; margin-top:0.42vmin; }
   #weather { margin-top:2.08vmin; flex:1; }
-  .wtitle { font-size:3.75vmin; color:#9fc2f2; font-weight:600; }
+  .wtitle { font-size:4.40vmin; color:#9fc2f2; font-weight:600; }
   .tempnow { display:flex; align-items:center; margin-top:0.42vmin; }
   .bigtemp { font-size:10.50vmin; font-weight:700; line-height:1; }
   .condbox { margin-left:3.33vmin; }
-  .cond { font-size:5.42vmin; font-weight:600; }
-  .feels { font-size:3.96vmin; color:#c7dcfb; margin-top:0.62vmin; }
-  .rainline { font-size:3.75vmin; color:#a8d8ff; margin-top:0.83vmin; }
-  .hourly { display:flex; margin-top:2.08vmin; border-top:0.21vmin solid rgba(110,160,230,.25); padding-top:1.67vmin; }
+  .cond { font-size:6.20vmin; font-weight:600; }
+  .feels { font-size:4.60vmin; color:#c7dcfb; margin-top:0.62vmin; }
+  .rainline { font-size:4.40vmin; color:#a8d8ff; margin-top:0.83vmin; }
+  .hourly { display:flex; margin-top:1.20vmin; border-top:0.21vmin solid rgba(110,160,230,.25); padding-top:1.67vmin; }
   .hour { flex:1; min-width:0; text-align:center; }
   .ht { font-size:3.12vmin; color:#9fc2f2; }
   .hs { font-size:4.17vmin; line-height:1.25; }
   .htemp { font-size:3.96vmin; font-weight:600; }
   .hrain { font-size:2.92vmin; color:#7fd0ff; min-height:3.54vmin; }
-  .daily { margin-top:1.67vmin; border-top:0.21vmin solid rgba(110,160,230,.25); padding-top:1.25vmin; }
-  .day { display:flex; align-items:center; font-size:3.54vmin; padding:0.42vmin 0; }
+  .daily { margin-top:1.00vmin; border-top:0.21vmin solid rgba(110,160,230,.25); padding-top:1.25vmin; }
+  .day { display:flex; align-items:center; font-size:3.90vmin; padding:0.15vmin 0; line-height:1.25; }
   .dname { width:15.83vmin; color:#c7dcfb; }
   .dcond { flex:1; }
   .dtemp { font-weight:600; }
@@ -68,11 +74,11 @@
   </div>
   <div id="right">
     <div class="panel tpanel">
-      <div class="ttitle">Shirley → Birmingham Moor Street <span class="sub">即時班次</span></div>
+      <div class="ttitle">Shirley → Moor St <span class="sub">即時班次</span></div>
       <div id="trains-srl"><div class="loading">載入班次中…</div></div>
     </div>
     <div class="panel tpanel">
-      <div class="ttitle">Solihull → Birmingham Moor Street <span class="sub">即時班次</span></div>
+      <div class="ttitle">Solihull → Moor St <span class="sub">即時班次</span></div>
       <div id="trains-sol"><div class="loading">載入班次中…</div></div>
     </div>
     <div id="updated"></div>
@@ -100,7 +106,17 @@
   window.onresize = fit;
   function tickClock() {
     var now = new Date();
-    el("clock").innerHTML = pad(now.getHours()) + ":" + pad(now.getMinutes());
+    var hm = pad(now.getHours()) + ":" + pad(now.getMinutes());
+    if (hm !== window._lastHM) {
+      var prev = window._lastHM || "";
+      var out = "";
+      for (var i = 0; i < hm.length; i++) {
+        if (hm[i] === ":") { out += '<span class="colon">:</span>'; }
+        else { out += '<span class="digit' + (prev[i] !== hm[i] ? " flip" : "") + '">' + hm[i] + '</span>'; }
+      }
+      el("clock").innerHTML = out;
+      window._lastHM = hm;
+    }
     el("clocksec").innerHTML = ":" + pad(now.getSeconds());
     el("dateline").innerHTML = now.getFullYear() + " 年 " + (now.getMonth()+1) +
       " 月 " + now.getDate() + " 日 · " + WEEKDAYS[now.getDay()];
