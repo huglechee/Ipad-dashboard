@@ -67,6 +67,15 @@
   .countdown { white-space:nowrap; font-size:2.92vmin; color:#c7dcfb; }
   .empty,.loading { font-size:3.54vmin; color:#9fc2f2; padding:2.92vmin 0; }
   #updated { white-space:nowrap; font-size:2.92vmin; color:#7d9cc9; text-align:right; }
+  #doorbell { position:fixed; left:0; top:0; width:100vw; height:100vh; z-index:50;
+    display:none; flex-direction:column; align-items:center; justify-content:center;
+    background:rgba(6,16,36,.94); padding:3vmin; }
+  #doorbell.show { display:flex; }
+  #db-bell { font-size:11vmin; line-height:1.1; }
+  #db-title { white-space:nowrap; font-size:10.5vmin; font-weight:700; line-height:1.2; }
+  #db-time { white-space:nowrap; font-size:5vmin; color:#c7dcfb; margin-top:1vmin; }
+  #db-img { max-width:92vw; max-height:52vh; margin-top:2.5vmin; border-radius:2.5vmin;
+    border:0.3vmin solid rgba(110,160,230,.4); object-fit:contain; }
 </style>
 </head>
 <body>
@@ -90,6 +99,12 @@
     </div>
     <div id="updated"></div>
   </div>
+</div>
+<div id="doorbell">
+  <div id="db-bell">🔔</div>
+  <div id="db-title">有人撳門鐘</div>
+  <div id="db-time"></div>
+  <img id="db-img" alt="" style="display:none">
 </div>
 <script>
   /* Echo Show 5 (960x480) dedicated board. No weather-man, no refresh button.
@@ -382,6 +397,35 @@
   setInterval(tickClock, 1000);
   refresh();
   setInterval(refresh, 60000);
+
+  /* Doorbell popup: poll same-origin /doorbell-state every 2s.
+     Active -> fullscreen overlay + snapshot refresh; inactive -> hide. */
+  var dbActive = false;
+  function dbSnapshot() {
+    var img = el("db-img");
+    img.onload = function () { img.style.display = "block"; };
+    img.onerror = function () { img.style.display = "none"; };
+    img.src = "/doorbell-snapshot?t=" + new Date().getTime();
+  }
+  function dbPoll() {
+    getJSON("/doorbell-state?t=" + new Date().getTime(), function (data) {
+      if (data && data.active) {
+        var at = data.at ? new Date(data.at) : new Date();
+        if (isNaN(at.getTime())) { at = new Date(); }
+        el("db-time").innerHTML = pad(at.getHours()) + ":" + pad(at.getMinutes()) +
+          ":" + pad(at.getSeconds());
+        el("doorbell").className = "show";
+        dbActive = true;
+        dbSnapshot();
+      } else {
+        el("doorbell").className = "";
+        el("db-img").style.display = "none";
+        dbActive = false;
+      }
+    }, function () { /* server unreachable: keep current state */ });
+  }
+  dbPoll();
+  setInterval(dbPoll, 2000);
 </script>
 </body>
 </html>
