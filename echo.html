@@ -27,7 +27,7 @@
   @keyframes flipdigit { 0% { transform:rotateX(90deg); } 100% { transform:rotateX(0deg); } }
   #clock .flip { animation:flipdigit .45s ease-out; transform-origin:center; }
   #clocksec { font-size:7.08vmin; color:#9fc2f2; margin-left:1.25vmin; }
-  #dateline { font-size:5.20vmin; font-weight:600; color:#c7dcfb; margin-top:0.42vmin; }
+  #dateline { white-space:nowrap; font-size:4.70vmin; font-weight:600; color:#c7dcfb; margin-top:0.42vmin; }
   #weather { margin-top:2.08vmin; flex:1; }
   .wtitle { font-size:4.40vmin; color:#9fc2f2; font-weight:600; }
   .tempnow { display:flex; align-items:center; margin-top:0.42vmin; }
@@ -35,7 +35,7 @@
   .condbox { margin-left:3.33vmin; }
   .cond { font-size:6.20vmin; font-weight:600; }
   .feels { font-size:4.60vmin; color:#c7dcfb; margin-top:0.62vmin; }
-  .rainline { font-size:4.40vmin; color:#a8d8ff; margin-top:0.83vmin; }
+  .rainline { white-space:nowrap; font-size:4.40vmin; color:#a8d8ff; margin-top:0.83vmin; }
   .hourly { display:flex; margin-top:1.20vmin; border-top:0.21vmin solid rgba(110,160,230,.25); padding-top:1.67vmin; }
   .hour { flex:1; min-width:0; text-align:center; }
   .ht { font-size:3.12vmin; color:#9fc2f2; }
