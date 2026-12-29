@@ -67,15 +67,18 @@
   .countdown { white-space:nowrap; font-size:2.92vmin; color:#c7dcfb; }
   .empty,.loading { font-size:3.54vmin; color:#9fc2f2; padding:2.92vmin 0; }
   #updated { white-space:nowrap; font-size:2.92vmin; color:#7d9cc9; text-align:right; }
-  #doorbell { position:fixed; left:0; top:0; width:100vw; height:100vh; z-index:50;
-    display:none; flex-direction:column; align-items:center; justify-content:center;
-    background:rgba(6,16,36,.94); padding:3vmin; }
+  #doorbell { position:fixed; left:0; top:0; right:0; bottom:0; width:100vw; height:100vh; z-index:999;
+    display:none; flex-direction:column; align-items:center; justify-content:center; overflow:hidden;
+    background:#050f22; background:linear-gradient(160deg,#0a1f42 0%,#050f22 100%); padding:2vmin; }
   #doorbell.show { display:flex; }
-  #db-bell { font-size:11vmin; line-height:1.1; }
-  #db-title { white-space:nowrap; font-size:10.5vmin; font-weight:700; line-height:1.2; }
-  #db-time { white-space:nowrap; font-size:5vmin; color:#c7dcfb; margin-top:1vmin; }
-  #db-img { max-width:92vw; max-height:52vh; margin-top:2.5vmin; border-radius:2.5vmin;
-    border:0.3vmin solid rgba(110,160,230,.4); object-fit:contain; }
+  #db-bell { white-space:nowrap; font-size:27vmin; line-height:1; }
+  #db-title { white-space:nowrap; font-size:20vmin; font-weight:700; line-height:1.15; letter-spacing:1vmin; }
+  #db-time { white-space:nowrap; font-size:8vmin; font-weight:600; color:#c7dcfb; margin-top:1.5vmin; }
+  #db-img { max-width:94vw; max-height:48vh; margin-top:2vmin; border-radius:2.5vmin;
+    border:0.4vmin solid rgba(140,190,255,.6); object-fit:contain; }
+  #doorbell.has-img #db-bell { font-size:11vmin; }
+  #doorbell.has-img #db-title { font-size:10vmin; }
+  #doorbell.has-img #db-time { font-size:5vmin; margin-top:0.5vmin; }
 </style>
 </head>
 <body>
@@ -403,8 +406,8 @@
   var dbActive = false;
   function dbSnapshot() {
     var img = el("db-img");
-    img.onload = function () { img.style.display = "block"; };
-    img.onerror = function () { img.style.display = "none"; };
+    img.onload = function () { img.style.display = "block"; el("doorbell").className = "show has-img"; };
+    img.onerror = function () { img.style.display = "none"; if (dbActive) { el("doorbell").className = "show"; } };
     img.src = "/doorbell-snapshot?t=" + new Date().getTime();
   }
   function dbPoll() {
