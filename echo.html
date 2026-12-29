@@ -18,35 +18,36 @@
   #toprow { display:flex; justify-content:space-between; align-items:flex-start; }
   #weathernow { text-align:right; min-width:0; }
   #weathernow .tempnow { justify-content:flex-end; }
-  #clockrow { display:flex; align-items:baseline; }
-  #clock { font-size:16.50vmin; font-weight:700; line-height:1; letter-spacing:0.21vmin;
+  #clockrow { display:flex; align-items:baseline; white-space:nowrap; }
+  #clockbox { flex:none; }
+  #clock { white-space:nowrap; font-size:14.80vmin; font-weight:700; line-height:1; letter-spacing:0.21vmin;
     font-family:"Arial Narrow",Arial,sans-serif; perspective:60vmin; }
   #clock .digit { display:inline-block; background:rgba(10,26,52,.85); border-radius:1.2vmin;
     padding:0 1.1vmin; margin-right:0.7vmin; box-shadow:inset 0 -0.5vmin 0 rgba(0,0,0,.45); }
   #clock .colon { display:inline-block; margin-right:0.7vmin; }
   @keyframes flipdigit { 0% { transform:rotateX(90deg); } 100% { transform:rotateX(0deg); } }
   #clock .flip { animation:flipdigit .45s ease-out; transform-origin:center; }
-  #clocksec { font-size:7.08vmin; color:#9fc2f2; margin-left:1.25vmin; }
+  #clocksec { font-size:6.20vmin; color:#9fc2f2; margin-left:1.25vmin; }
   #dateline { white-space:nowrap; font-size:4.70vmin; font-weight:600; color:#c7dcfb; margin-top:0.42vmin; }
   #weather { margin-top:2.08vmin; flex:1; }
-  .wtitle { font-size:4.40vmin; color:#9fc2f2; font-weight:600; }
+  .wtitle { white-space:nowrap; font-size:3.80vmin; color:#9fc2f2; font-weight:600; }
   .tempnow { display:flex; align-items:center; margin-top:0.42vmin; }
-  .bigtemp { font-size:10.50vmin; font-weight:700; line-height:1; }
+  .bigtemp { font-size:9.00vmin; font-weight:700; line-height:1; }
   .condbox { margin-left:3.33vmin; }
-  .cond { font-size:6.20vmin; font-weight:600; }
-  .feels { font-size:4.60vmin; color:#c7dcfb; margin-top:0.62vmin; }
-  .rainline { white-space:nowrap; font-size:4.40vmin; color:#a8d8ff; margin-top:0.83vmin; }
+  .cond { white-space:nowrap; font-size:5.20vmin; font-weight:600; }
+  .feels { white-space:nowrap; font-size:3.90vmin; color:#c7dcfb; margin-top:0.62vmin; }
+  .rainline { white-space:nowrap; font-size:3.90vmin; color:#a8d8ff; margin-top:0.83vmin; }
   .hourly { display:flex; margin-top:1.20vmin; border-top:0.21vmin solid rgba(110,160,230,.25); padding-top:1.67vmin; }
   .hour { flex:1; min-width:0; text-align:center; }
-  .ht { font-size:3.12vmin; color:#9fc2f2; }
+  .ht { white-space:nowrap; font-size:3.12vmin; color:#9fc2f2; }
   .hs { font-size:4.17vmin; line-height:1.25; }
   .htemp { font-size:3.96vmin; font-weight:600; }
   .hrain { font-size:2.92vmin; color:#7fd0ff; min-height:3.54vmin; }
   .daily { margin-top:1.00vmin; border-top:0.21vmin solid rgba(110,160,230,.25); padding-top:1.25vmin; }
   .day { display:flex; align-items:center; font-size:3.90vmin; padding:0.15vmin 0; line-height:1.25; }
-  .dname { width:15.83vmin; color:#c7dcfb; }
-  .dcond { flex:1; }
-  .dtemp { font-weight:600; }
+  .dname { white-space:nowrap; width:15.83vmin; color:#c7dcfb; }
+  .dcond { flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .dtemp { white-space:nowrap; font-weight:600; }
   .dtemp .lo { color:#9fc2f2; font-weight:400; }
   .tpanel { flex:1; }
   .ttitle { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:3.96vmin; font-weight:700; }
@@ -56,16 +57,16 @@
   .ttime { font-size:7.08vmin; font-weight:700; width:20.00vmin; }
   .tdest { flex:1; min-width:0; }
   .dest { font-size:3.96vmin; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .via { font-size:2.92vmin; color:#9fc2f2; }
+  .via { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:2.92vmin; color:#9fc2f2; }
   .tstat { text-align:right; width:21.67vmin; }
   .plat { display:inline-block; background:rgba(70,130,220,.35); border-radius:1.25vmin; padding:0.21vmin 1.67vmin; font-size:3.12vmin; }
-  .status { font-size:3.33vmin; margin-top:0.62vmin; }
+  .status { white-space:nowrap; font-size:3.33vmin; margin-top:0.62vmin; }
   .status.ok { color:#5ee08a; }
   .status.late { color:#ffb84d; }
   .status.cancel { color:#ff6b6b; }
-  .countdown { font-size:2.92vmin; color:#c7dcfb; }
+  .countdown { white-space:nowrap; font-size:2.92vmin; color:#c7dcfb; }
   .empty,.loading { font-size:3.54vmin; color:#9fc2f2; padding:2.92vmin 0; }
-  #updated { font-size:2.92vmin; color:#7d9cc9; text-align:right; }
+  #updated { white-space:nowrap; font-size:2.92vmin; color:#7d9cc9; text-align:right; }
 </style>
 </head>
 <body>
