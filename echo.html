@@ -2,62 +2,61 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=960, height=480, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Shirley 天氣火車看板（Echo 版）</title>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
   html,body { width:100%; height:100%; overflow:hidden; background:#081426; }
   body { font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif; color:#eaf2ff; }
-  #stage { position:absolute; left:50%; top:50%; width:960px; height:480px;
-    transform-origin:center center;
+  #stage { position:fixed; left:0; top:0; width:100vw; height:100vh;
     background:linear-gradient(160deg,#0b1e3d 0%,#0a1830 55%,#081426 100%);
-    display:flex; padding:14px; gap:14px; }
-  .panel { background:rgba(20,44,82,.55); border:1px solid rgba(110,160,230,.25);
-    border-radius:14px; padding:12px 16px; }
-  #left { width:528px; display:flex; flex-direction:column; }
-  #right { width:404px; display:flex; flex-direction:column; gap:12px; }
+    display:flex; padding:2.9vmin; gap:2.9vmin; }
+  .panel { background:rgba(20,44,82,.55); border:0.21vmin solid rgba(110,160,230,.25);
+    border-radius:2.92vmin; padding:2.50vmin 3.33vmin; }
+  #left { flex:1.31; display:flex; flex-direction:column; }
+  #right { flex:1; display:flex; flex-direction:column; gap:2.50vmin; }
   #clockrow { display:flex; align-items:baseline; }
-  #clock { font-size:88px; font-weight:700; line-height:1; letter-spacing:1px; }
-  #clocksec { font-size:34px; color:#9fc2f2; margin-left:6px; }
-  #dateline { font-size:21px; color:#c7dcfb; margin-top:2px; }
-  #weather { margin-top:10px; flex:1; }
-  .wtitle { font-size:18px; color:#9fc2f2; font-weight:600; }
-  .tempnow { display:flex; align-items:center; margin-top:2px; }
-  .bigtemp { font-size:60px; font-weight:700; line-height:1; }
-  .condbox { margin-left:16px; }
-  .cond { font-size:26px; font-weight:600; }
-  .feels { font-size:19px; color:#c7dcfb; margin-top:3px; }
-  .rainline { font-size:18px; color:#a8d8ff; margin-top:4px; }
-  .hourly { display:flex; margin-top:10px; border-top:1px solid rgba(110,160,230,.25); padding-top:8px; }
+  #clock { font-size:18.33vmin; font-weight:700; line-height:1; letter-spacing:0.21vmin; }
+  #clocksec { font-size:7.08vmin; color:#9fc2f2; margin-left:1.25vmin; }
+  #dateline { font-size:4.38vmin; color:#c7dcfb; margin-top:0.42vmin; }
+  #weather { margin-top:2.08vmin; flex:1; }
+  .wtitle { font-size:3.75vmin; color:#9fc2f2; font-weight:600; }
+  .tempnow { display:flex; align-items:center; margin-top:0.42vmin; }
+  .bigtemp { font-size:12.50vmin; font-weight:700; line-height:1; }
+  .condbox { margin-left:3.33vmin; }
+  .cond { font-size:5.42vmin; font-weight:600; }
+  .feels { font-size:3.96vmin; color:#c7dcfb; margin-top:0.62vmin; }
+  .rainline { font-size:3.75vmin; color:#a8d8ff; margin-top:0.83vmin; }
+  .hourly { display:flex; margin-top:2.08vmin; border-top:0.21vmin solid rgba(110,160,230,.25); padding-top:1.67vmin; }
   .hour { flex:1; text-align:center; }
-  .ht { font-size:15px; color:#9fc2f2; }
-  .hs { font-size:20px; line-height:1.25; }
-  .htemp { font-size:19px; font-weight:600; }
-  .hrain { font-size:14px; color:#7fd0ff; min-height:17px; }
-  .daily { margin-top:8px; border-top:1px solid rgba(110,160,230,.25); padding-top:6px; }
-  .day { display:flex; align-items:center; font-size:17px; padding:2px 0; }
-  .dname { width:76px; color:#c7dcfb; }
+  .ht { font-size:3.12vmin; color:#9fc2f2; }
+  .hs { font-size:4.17vmin; line-height:1.25; }
+  .htemp { font-size:3.96vmin; font-weight:600; }
+  .hrain { font-size:2.92vmin; color:#7fd0ff; min-height:3.54vmin; }
+  .daily { margin-top:1.67vmin; border-top:0.21vmin solid rgba(110,160,230,.25); padding-top:1.25vmin; }
+  .day { display:flex; align-items:center; font-size:3.54vmin; padding:0.42vmin 0; }
+  .dname { width:15.83vmin; color:#c7dcfb; }
   .dcond { flex:1; }
   .dtemp { font-weight:600; }
   .dtemp .lo { color:#9fc2f2; font-weight:400; }
   .tpanel { flex:1; }
-  .ttitle { font-size:19px; font-weight:700; }
-  .ttitle .sub { font-size:14px; color:#9fc2f2; font-weight:400; }
-  .train { display:flex; align-items:center; padding:9px 0; border-bottom:1px solid rgba(110,160,230,.18); }
+  .ttitle { font-size:3.96vmin; font-weight:700; }
+  .ttitle .sub { font-size:2.92vmin; color:#9fc2f2; font-weight:400; }
+  .train { display:flex; align-items:center; padding:1.88vmin 0; border-bottom:0.21vmin solid rgba(110,160,230,.18); }
   .train:last-child { border-bottom:none; }
-  .ttime { font-size:34px; font-weight:700; width:96px; }
+  .ttime { font-size:7.08vmin; font-weight:700; width:20.00vmin; }
   .tdest { flex:1; min-width:0; }
-  .dest { font-size:19px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .via { font-size:14px; color:#9fc2f2; }
-  .tstat { text-align:right; width:104px; }
-  .plat { display:inline-block; background:rgba(70,130,220,.35); border-radius:6px; padding:1px 8px; font-size:15px; }
-  .status { font-size:16px; margin-top:3px; }
+  .dest { font-size:3.96vmin; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .via { font-size:2.92vmin; color:#9fc2f2; }
+  .tstat { text-align:right; width:21.67vmin; }
+  .plat { display:inline-block; background:rgba(70,130,220,.35); border-radius:1.25vmin; padding:0.21vmin 1.67vmin; font-size:3.12vmin; }
+  .status { font-size:3.33vmin; margin-top:0.62vmin; }
   .status.ok { color:#5ee08a; }
   .status.late { color:#ffb84d; }
   .status.cancel { color:#ff6b6b; }
-  .countdown { font-size:14px; color:#c7dcfb; }
-  .empty,.loading { font-size:17px; color:#9fc2f2; padding:14px 0; }
-  #updated { font-size:14px; color:#7d9cc9; text-align:right; }
+  .countdown { font-size:2.92vmin; color:#c7dcfb; }
+  .empty,.loading { font-size:3.54vmin; color:#9fc2f2; padding:2.92vmin 0; }
+  #updated { font-size:2.92vmin; color:#7d9cc9; text-align:right; }
 </style>
 </head>
 <body>
@@ -96,7 +95,7 @@
   function el(id) { return document.getElementById(id); }
   function fit() {
     var s = Math.min(window.innerWidth / 960, window.innerHeight / 480);
-    el("stage").style.transform = "translate(-50%,-50%) scale(" + s + ")";
+    el("stage").style.transform = "none";
   }
   window.onresize = fit;
   function tickClock() {
